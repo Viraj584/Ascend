@@ -146,10 +146,13 @@ Use `./build-apk.sh` (auto-discovers JDK `17`–`25` and the Android SDK, uses l
 
 ```bash
 ./build-apk.sh                    # Runs testDebugUnitTest + assembleDebug -> dist/ascend-debug.apk
-./build-apk.sh release            # Runs testDebugUnitTest + assembleRelease -> dist/ascend-release-unsigned.apk
+./build-apk.sh release            # Builds dist/ascend-release.apk for local installation
 ./build-apk.sh release --skip-tests
 ./build-apk.sh debug --install    # Builds debug APK and installs via adb
+./build-apk.sh release --install  # Installs the minified release build via adb
 ```
+
+The script signs local release APKs with this machine's debug key so they can update a debug installation signed on the same machine. For distribution, sign the release with your private release or upload key.
 
 ### Unit Tests
 Unit tests live under `app/src/test/java/com/ascend/workout/` (`WorkoutMathTest`, `AiRoutineCodecTest`):

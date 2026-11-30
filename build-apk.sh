@@ -16,7 +16,7 @@ Builds the Ascend Android APK using the Gradle wrapper and copies the output to 
 
 Options:
   debug          Build debug APK (default)
-  release        Build release APK (minified, unsigned unless signingConfig is added)
+  release        Build minified release APK signed with this machine's debug key for local installation
   --skip-tests   Skip testDebugUnitTest before assembling the APK
   --install      Install the built APK on a connected device/emulator via adb
   -h, --help     Show this help message
@@ -154,9 +154,9 @@ if [[ "$SKIP_TESTS" -eq 0 ]]; then
 fi
 
 if [[ "$VARIANT" == "release" ]]; then
-    TASKS+=(assembleRelease)
-    GRADLE_APK="$ROOT_DIR/app/build/outputs/apk/release/app-release-unsigned.apk"
-    DIST_APK="$ROOT_DIR/dist/ascend-release-unsigned.apk"
+    TASKS+=(-PascendLocalRelease=true assembleRelease)
+    GRADLE_APK="$ROOT_DIR/app/build/outputs/apk/release/app-release.apk"
+    DIST_APK="$ROOT_DIR/dist/ascend-release.apk"
 else
     TASKS+=(assembleDebug)
     GRADLE_APK="$ROOT_DIR/app/build/outputs/apk/debug/app-debug.apk"
