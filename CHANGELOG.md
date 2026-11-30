@@ -13,6 +13,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Android Health Connect and smartwatch sync.
 - Home-screen widget and Quick Settings tile.
 
+## [1.0.1] - 2026-11-30
+
+### Fixed
+- Enforce PIN retry limits across app restarts and activity recreation.
+- Apply the background lock when sharing a workout backup.
+- Exclude workout data, profile preferences, and PIN verification data from Android backup and device transfer.
+
 ## [1.0.0] - 2026-11-30
 
 Initial release (`versionCode = 1`). First public snapshot of the offline-first workout tracker.

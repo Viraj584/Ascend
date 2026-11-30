@@ -114,6 +114,7 @@ class MainActivity : FragmentActivity() {
                         AppLockScreen(
                             appLockManager = appContainer.appLockManager,
                             biometricEnabled = settings.biometricLockEnabled,
+                            pinCooldownSeconds = appContainer.preferences::pinCooldownSeconds,
                             verifyPin = appContainer.preferences::verifyBackupPin,
                             onUnlocked = appContainer.appLockManager::unlock
                         )

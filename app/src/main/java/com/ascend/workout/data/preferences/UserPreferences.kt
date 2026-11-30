@@ -202,10 +202,34 @@ class UserPreferences(context: Context) {
         }
     }
 
+    fun pinCooldownSeconds(): Int {
+        val remaining = prefs.getLong(KEY_PIN_RETRY_AT, 0L) - System.currentTimeMillis()
+        return ((remaining.coerceIn(0L, 30_000L) + 999L) / 1000L).toInt()
+    }
+
+    @Synchronized
+    fun resetPinAttempts() {
+        prefs.edit().remove(KEY_PIN_FAILURES).remove(KEY_PIN_RETRY_AT).apply()
+    }
+
+    @Synchronized
     fun verifyBackupPin(candidatePin: String): Boolean {
+        if (pinCooldownSeconds() > 0) return false
         val salt = prefs.getString(KEY_LOCK_PIN_SALT, null) ?: return false
         val hash = prefs.getString(KEY_LOCK_PIN_HASH, null) ?: return false
-        return PinHasher.verifyPin(candidatePin, salt, hash)
+        if (PinHasher.verifyPin(candidatePin, salt, hash)) {
+            resetPinAttempts()
+            return true
+        }
+        val failures = prefs.getInt(KEY_PIN_FAILURES, 0) + 1
+        val edit = prefs.edit()
+        if (failures >= 5) {
+            edit.remove(KEY_PIN_FAILURES).putLong(KEY_PIN_RETRY_AT, System.currentTimeMillis() + 30_000L)
+        } else {
+            edit.putInt(KEY_PIN_FAILURES, failures)
+        }
+        edit.commit()
+        return false
     }
 
     fun saveProfile(profile: PhysiqueProfile, markOnboardingComplete: Boolean = true) {
@@ -255,6 +279,8 @@ class UserPreferences(context: Context) {
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_LOCK_ENABLED = "app_lock_enabled"
         private const val KEY_LOCK_BIOMETRIC = "app_lock_biometric"
+        private const val KEY_PIN_FAILURES = "pin_failures"
+        private const val KEY_PIN_RETRY_AT = "pin_retry_at"
         private const val KEY_LOCK_PIN_SALT = "app_lock_pin_salt"
         private const val KEY_LOCK_PIN_HASH = "app_lock_pin_hash"
         private const val KEY_ONBOARDING_DONE = "onboarding_done"

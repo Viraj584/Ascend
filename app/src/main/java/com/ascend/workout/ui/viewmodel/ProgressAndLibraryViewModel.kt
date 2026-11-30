@@ -362,10 +362,6 @@ class ProgressAndLibraryViewModel(
         appLockManager.unlock()
     }
 
-    fun suppressNextBackgroundLock() {
-        appLockManager.suppressNextLockForExternalIntent()
-    }
-
     fun getAppLockManager(): AppLockManager = appLockManager
 
     suspend fun exportBackupJson(): String = withContext(Dispatchers.Default) {

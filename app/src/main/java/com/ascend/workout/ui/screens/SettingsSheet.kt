@@ -314,7 +314,6 @@ fun SettingsSheetContent(
             onClick = {
                 scope.launch {
                     val jsonPayload = viewModel.exportBackupJson()
-                    viewModel.suppressNextBackgroundLock()
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                         type = "application/json"
                         putExtra(Intent.EXTRA_SUBJECT, "Ascend Workout Backup")

@@ -53,6 +53,7 @@ import kotlinx.coroutines.withContext
 fun AppLockScreen(
     appLockManager: AppLockManager,
     biometricEnabled: Boolean,
+    pinCooldownSeconds: () -> Int,
     verifyPin: (String) -> Boolean,
     onUnlocked: () -> Unit
 ) {
@@ -69,8 +70,7 @@ fun AppLockScreen(
     var pin by remember { mutableStateOf("") }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isError by remember { mutableStateOf(false) }
-    var failedAttempts by remember { mutableIntStateOf(0) }
-    var lockoutSeconds by remember { mutableIntStateOf(0) }
+    var lockoutSeconds by remember { mutableIntStateOf(pinCooldownSeconds()) }
     var isVerifying by remember { mutableStateOf(false) }
 
     fun triggerBiometric() {
@@ -79,7 +79,6 @@ fun AppLockScreen(
         appLockManager.launchBiometricPrompt(
             activity = hostActivity,
             onAuthenticated = {
-                failedAttempts = 0
                 lockoutSeconds = 0
                 onUnlocked()
             },
@@ -103,35 +102,26 @@ fun AppLockScreen(
     LaunchedEffect(lockoutSeconds) {
         if (lockoutSeconds > 0) {
             delay(1000L)
-            lockoutSeconds -= 1
+            lockoutSeconds = pinCooldownSeconds()
         }
     }
 
-    fun submitPin(explicitSubmit: Boolean) {
+    fun submitPin() {
         if (lockoutSeconds > 0 || isVerifying) return
-        if (pin.length < PinHasher.MIN_PIN_LENGTH) {
-            if (explicitSubmit) {
-                statusMessage = "Enter at least ${PinHasher.MIN_PIN_LENGTH} digits"
-                isError = true
-            }
-            return
-        }
+        if (pin.length < PinHasher.MIN_PIN_LENGTH) return
         val candidate = pin
         isVerifying = true
         scope.launch {
             val matched = withContext(Dispatchers.Default) { verifyPin(candidate) }
             isVerifying = false
             if (matched) {
-                failedAttempts = 0
                 pin = ""
                 onUnlocked()
-            } else if (explicitSubmit || candidate.length >= PinHasher.MAX_PIN_LENGTH) {
-                failedAttempts += 1
+            } else {
                 pin = ""
                 isError = true
-                if (failedAttempts >= 5) {
-                    lockoutSeconds = 30
-                    failedAttempts = 0
+                lockoutSeconds = pinCooldownSeconds()
+                if (lockoutSeconds > 0) {
                     statusMessage = "Too many attempts. Try fingerprint or wait 30s."
                 } else {
                     statusMessage = "Incorrect PIN. Try again."
@@ -242,7 +232,6 @@ fun AppLockScreen(
                                         isError = false
                                         statusMessage = null
                                         pin += digit
-                                        submitPin(explicitSubmit = false)
                                     }
                                 }
                             )
@@ -282,7 +271,6 @@ fun AppLockScreen(
                                 isError = false
                                 statusMessage = null
                                 pin += "0"
-                                submitPin(explicitSubmit = false)
                             }
                         }
                     )
@@ -318,7 +306,7 @@ fun AppLockScreen(
                 ) {
                     if (pin.length >= PinHasher.MIN_PIN_LENGTH) {
                         TextButton(
-                            onClick = { submitPin(explicitSubmit = true) },
+                            onClick = { submitPin() },
                             enabled = lockoutSeconds == 0 && !isVerifying
                         ) {
                             Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))

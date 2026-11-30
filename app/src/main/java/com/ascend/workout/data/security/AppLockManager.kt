@@ -25,15 +25,13 @@ class AppLockManager(
     @Volatile
     private var isBiometricDialogActive = false
 
-    @Volatile
-    private var suppressNextBackgroundLock = false
-
     private fun shouldRequireLock(): Boolean {
         val settings = preferences.settings.value
         return settings.appLockEnabled && settings.hasBackupPin
     }
 
     fun unlock() {
+        preferences.resetPinAttempts()
         isBiometricDialogActive = false
         _isLocked.value = false
     }
@@ -45,18 +43,10 @@ class AppLockManager(
     }
 
     fun onAppBackgrounded() {
-        if (suppressNextBackgroundLock) {
-            suppressNextBackgroundLock = false
-            return
-        }
         if (isBiometricDialogActive) return
         if (shouldRequireLock()) {
             _isLocked.value = true
         }
-    }
-
-    fun suppressNextLockForExternalIntent() {
-        suppressNextBackgroundLock = true
     }
 
     fun getBiometricCapability(context: Context): BiometricCapability {
