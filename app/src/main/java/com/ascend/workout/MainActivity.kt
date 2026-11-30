@@ -1,0 +1,285 @@
+package com.ascend.workout
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.DisposableEffect
+import androidx.fragment.app.FragmentActivity
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ListAlt
+import androidx.compose.material.icons.rounded.FitnessCenter
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.ascend.workout.di.AppContainer
+import com.ascend.workout.ui.screens.AiRoutineScreen
+import com.ascend.workout.ui.screens.AppLockScreen
+import com.ascend.workout.ui.screens.ExercisesScreen
+import com.ascend.workout.ui.screens.PhysiqueSetupScreen
+import com.ascend.workout.ui.screens.ProgressScreen
+import com.ascend.workout.ui.screens.RoutinesScreen
+import com.ascend.workout.ui.screens.SettingsSheetContent
+import com.ascend.workout.ui.screens.WorkoutScreen
+import com.ascend.workout.ui.theme.AscendTheme
+import com.ascend.workout.ui.theme.isAscendDarkTheme
+import com.ascend.workout.ui.viewmodel.ProgressAndLibraryViewModel
+import com.ascend.workout.ui.viewmodel.RoutinesViewModel
+import com.ascend.workout.ui.viewmodel.WorkoutViewModel
+
+private sealed class TopTab(
+    val route: String,
+    val label: String,
+    val icon: ImageVector
+) {
+    data object Workout : TopTab("workout", "Workout", Icons.Rounded.FitnessCenter)
+    data object Routines : TopTab("routines", "Routines", Icons.AutoMirrored.Rounded.ListAlt)
+    data object Exercises : TopTab("exercises", "Exercises", Icons.Rounded.Search)
+    data object Progress : TopTab("progress", "Progress", Icons.Rounded.Insights)
+}
+
+private const val ROUTE_AI_WIZARD = "ai_wizard"
+private const val ROUTE_ONBOARDING = "onboarding_setup"
+private const val ROUTE_PROFILE_EDIT = "profile_edit"
+
+class MainActivity : FragmentActivity() {
+    private lateinit var appContainer: AppContainer
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        appContainer = (application as AscendApplication).container
+        setContent {
+            val settings by appContainer.preferences.settings.collectAsStateWithLifecycle()
+            val isLocked by appContainer.appLockManager.isLocked.collectAsStateWithLifecycle()
+            val useDarkTheme = isAscendDarkTheme(settings.themeMode)
+
+            DisposableEffect(useDarkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (useDarkTheme) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (useDarkTheme) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    }
+                )
+                onDispose {}
+            }
+
+            AscendTheme(
+                themeMode = settings.themeMode,
+                dynamicColor = settings.dynamicColorEnabled
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AscendRootApp(container = appContainer)
+                    if (isLocked) {
+                        AppLockScreen(
+                            appLockManager = appContainer.appLockManager,
+                            biometricEnabled = settings.biometricLockEnabled,
+                            verifyPin = appContainer.preferences::verifyBackupPin,
+                            onUnlocked = appContainer.appLockManager::unlock
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (::appContainer.isInitialized) {
+            appContainer.appLockManager.onAppBackgrounded()
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AscendRootApp(container: AppContainer) {
+    val navController = rememberNavController()
+    val backStack by navController.currentBackStackEntryAsState()
+    val currentRoute = backStack?.destination?.route
+
+    val workoutVm: WorkoutViewModel = viewModel(factory = WorkoutViewModel.factory(container))
+    val routinesVm: RoutinesViewModel = viewModel(factory = RoutinesViewModel.factory(container))
+    val progressVm: ProgressAndLibraryViewModel =
+        viewModel(factory = ProgressAndLibraryViewModel.factory(container))
+
+    val hasCompletedOnboarding by progressVm.hasCompletedOnboarding.collectAsStateWithLifecycle()
+    val startRoute = remember {
+        if (hasCompletedOnboarding) TopTab.Workout.route else ROUTE_ONBOARDING
+    }
+
+    var showSettings by remember { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = {}
+    )
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    if (showSettings) {
+        ModalBottomSheet(
+            onDismissRequest = { showSettings = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
+        ) {
+            SettingsSheetContent(
+                viewModel = progressVm,
+                onEditPhysiqueProfile = {
+                    showSettings = false
+                    navController.navigate(ROUTE_PROFILE_EDIT)
+                }
+            )
+        }
+    }
+
+    val tabs = listOf(TopTab.Workout, TopTab.Routines, TopTab.Exercises, TopTab.Progress)
+    val showBottomBar = currentRoute in tabs.map { it.route }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            if (showBottomBar) {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                    tabs.forEach { tab ->
+                        val selected = currentRoute == tab.route
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = {
+                                navController.navigate(tab.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                            label = { Text(tab.label) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        NavHost(
+            navController = navController,
+            startDestination = startRoute,
+            modifier = Modifier.padding(innerPadding)
+        ) {
+            composable(ROUTE_ONBOARDING) {
+                PhysiqueSetupScreen(
+                    viewModel = progressVm,
+                    isEditingFromSettings = false,
+                    onDone = {
+                        navController.navigate(TopTab.Workout.route) {
+                            popUpTo(ROUTE_ONBOARDING) { inclusive = true }
+                        }
+                    }
+                )
+            }
+            composable(ROUTE_PROFILE_EDIT) {
+                PhysiqueSetupScreen(
+                    viewModel = progressVm,
+                    isEditingFromSettings = true,
+                    onDone = { navController.popBackStack() }
+                )
+            }
+            composable(TopTab.Workout.route) {
+                WorkoutScreen(
+                    viewModel = workoutVm,
+                    onOpenAiWizard = { navController.navigate(ROUTE_AI_WIZARD) },
+                    onOpenSettings = { showSettings = true }
+                )
+            }
+            composable(TopTab.Routines.route) {
+                RoutinesScreen(
+                    viewModel = routinesVm,
+                    onStartWorkoutFromRoutine = { routineId ->
+                        workoutVm.startFromRoutine(routineId)
+                        navController.navigate(TopTab.Workout.route) {
+                            popUpTo(navController.graph.findStartDestination().id) {
+                                saveState = true
+                            }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    },
+                    onOpenAiWizard = { navController.navigate(ROUTE_AI_WIZARD) }
+                )
+            }
+            composable(TopTab.Exercises.route) {
+                ExercisesScreen(viewModel = progressVm)
+            }
+            composable(TopTab.Progress.route) {
+                ProgressScreen(
+                    viewModel = progressVm,
+                    onOpenSettings = { showSettings = true },
+                    onEditPhysiqueProfile = { navController.navigate(ROUTE_PROFILE_EDIT) }
+                )
+            }
+            composable(ROUTE_AI_WIZARD) {
+                AiRoutineScreen(
+                    viewModel = routinesVm,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+        }
+    }
+}

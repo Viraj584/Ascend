@@ -1,0 +1,271 @@
+package com.ascend.workout.data.preferences
+
+import android.content.Context
+import com.ascend.workout.domain.model.AppThemeMode
+import com.ascend.workout.domain.model.BiologicalSex
+import com.ascend.workout.domain.model.Equipment
+import com.ascend.workout.domain.model.WeightUnit
+import com.ascend.workout.domain.security.PinHasher
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+data class AppSettings(
+    val weightUnit: WeightUnit = WeightUnit.KG,
+    val defaultRestSeconds: Int = 90,
+    val timerSoundEnabled: Boolean = true,
+    val timerVibrationEnabled: Boolean = true,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val dynamicColorEnabled: Boolean = false,
+    val appLockEnabled: Boolean = false,
+    val biometricLockEnabled: Boolean = true,
+    val hasBackupPin: Boolean = false
+)
+
+data class PhysiqueProfile(
+    val weightKg: Double? = null,
+    val heightCm: Double? = null,
+    val age: Int? = null,
+    val biologicalSex: BiologicalSex = BiologicalSex.UNSPECIFIED,
+    val primaryGoal: String = "Hypertrophy (Muscle Growth)",
+    val experienceLevel: String = "Intermediate",
+    val daysPerWeek: Int = 4,
+    val availableEquipment: Set<Equipment> = setOf(
+        Equipment.BARBELL,
+        Equipment.DUMBBELL,
+        Equipment.CABLE,
+        Equipment.MACHINE,
+        Equipment.BODYWEIGHT
+    ),
+    val focusAndNotes: String = ""
+)
+
+class UserPreferences(context: Context) {
+    private val prefs = context.getSharedPreferences("ascend_prefs", Context.MODE_PRIVATE)
+
+    private val _settings = MutableStateFlow(loadSettings())
+    val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    private val _profile = MutableStateFlow(loadProfile())
+    val profile: StateFlow<PhysiqueProfile> = _profile.asStateFlow()
+
+    private val _hasCompletedOnboarding = MutableStateFlow(prefs.getBoolean(KEY_ONBOARDING_DONE, false))
+    val hasCompletedOnboarding: StateFlow<Boolean> = _hasCompletedOnboarding.asStateFlow()
+
+    private fun loadSettings(): AppSettings {
+        val unitName = prefs.getString(KEY_WEIGHT_UNIT, WeightUnit.KG.name)
+        val unit = WeightUnit.entries.firstOrNull { it.name == unitName } ?: WeightUnit.KG
+        val rest = prefs.getInt(KEY_DEFAULT_REST, 90).coerceIn(15, 600)
+        val sound = prefs.getBoolean(KEY_SOUND, true)
+        val vibration = prefs.getBoolean(KEY_VIBRATION, true)
+        val dynamicColor = prefs.getBoolean(KEY_DYNAMIC_COLOR, false)
+        val themeModeName = prefs.getString(KEY_THEME_MODE, AppThemeMode.SYSTEM.name)
+        val themeMode = AppThemeMode.entries.firstOrNull { it.name == themeModeName } ?: AppThemeMode.SYSTEM
+        val hasPin = !prefs.getString(KEY_LOCK_PIN_HASH, null).isNullOrBlank() &&
+            !prefs.getString(KEY_LOCK_PIN_SALT, null).isNullOrBlank()
+        val lockEnabled = prefs.getBoolean(KEY_LOCK_ENABLED, false) && hasPin
+        val biometricEnabled = prefs.getBoolean(KEY_LOCK_BIOMETRIC, true)
+
+        return AppSettings(
+            weightUnit = unit,
+            defaultRestSeconds = rest,
+            timerSoundEnabled = sound,
+            timerVibrationEnabled = vibration,
+            themeMode = themeMode,
+            dynamicColorEnabled = dynamicColor,
+            appLockEnabled = lockEnabled,
+            biometricLockEnabled = biometricEnabled,
+            hasBackupPin = hasPin
+        )
+    }
+
+    private fun loadProfile(): PhysiqueProfile {
+        val weight = if (prefs.contains(KEY_PROFILE_WEIGHT_KG)) {
+            prefs.getFloat(KEY_PROFILE_WEIGHT_KG, 0f).toDouble().takeIf { it > 0.0 }
+        } else null
+        val height = if (prefs.contains(KEY_PROFILE_HEIGHT_CM)) {
+            prefs.getFloat(KEY_PROFILE_HEIGHT_CM, 0f).toDouble().takeIf { it > 0.0 }
+        } else null
+        val age = if (prefs.contains(KEY_PROFILE_AGE)) {
+            prefs.getInt(KEY_PROFILE_AGE, 0).takeIf { it > 0 }
+        } else null
+        val sexName = prefs.getString(KEY_PROFILE_SEX, BiologicalSex.UNSPECIFIED.name)
+        val sex = BiologicalSex.entries.firstOrNull { it.name == sexName } ?: BiologicalSex.UNSPECIFIED
+        val goal = prefs.getString(KEY_PROFILE_GOAL, null) ?: "Hypertrophy (Muscle Growth)"
+        val exp = prefs.getString(KEY_PROFILE_EXPERIENCE, null) ?: "Intermediate"
+        val days = prefs.getInt(KEY_PROFILE_DAYS, 4).coerceIn(1, 7)
+        val equipRaw = prefs.getString(KEY_PROFILE_EQUIPMENT, null)
+        val equipment = if (equipRaw == null) {
+            setOf(
+                Equipment.BARBELL,
+                Equipment.DUMBBELL,
+                Equipment.CABLE,
+                Equipment.MACHINE,
+                Equipment.BODYWEIGHT
+            )
+        } else if (equipRaw.isBlank()) {
+            emptySet()
+        } else {
+            equipRaw.split(",").mapNotNull { token ->
+                Equipment.entries.firstOrNull { it.name == token }
+            }.toSet()
+        }
+        val notes = prefs.getString(KEY_PROFILE_NOTES, "") ?: ""
+
+        return PhysiqueProfile(
+            weightKg = weight,
+            heightCm = height,
+            age = age,
+            biologicalSex = sex,
+            primaryGoal = goal,
+            experienceLevel = exp,
+            daysPerWeek = days,
+            availableEquipment = equipment,
+            focusAndNotes = notes
+        )
+    }
+
+    fun setWeightUnit(unit: WeightUnit) {
+        prefs.edit().putString(KEY_WEIGHT_UNIT, unit.name).apply()
+        _settings.update { it.copy(weightUnit = unit) }
+    }
+
+    fun setDefaultRestSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(15, 600)
+        prefs.edit().putInt(KEY_DEFAULT_REST, clamped).apply()
+        _settings.update { it.copy(defaultRestSeconds = clamped) }
+    }
+
+    fun setTimerSoundEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SOUND, enabled).apply()
+        _settings.update { it.copy(timerSoundEnabled = enabled) }
+    }
+
+    fun setTimerVibrationEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_VIBRATION, enabled).apply()
+        _settings.update { it.copy(timerVibrationEnabled = enabled) }
+    }
+
+    fun setDynamicColorEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DYNAMIC_COLOR, enabled).apply()
+        _settings.update { it.copy(dynamicColorEnabled = enabled) }
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
+        _settings.update { it.copy(themeMode = mode) }
+    }
+
+    fun enableAppLockWithPin(pin: String, enableBiometric: Boolean) {
+        val hashed = PinHasher.hashPin(pin)
+        prefs.edit()
+            .putString(KEY_LOCK_PIN_SALT, hashed.saltBase64)
+            .putString(KEY_LOCK_PIN_HASH, hashed.hashBase64)
+            .putBoolean(KEY_LOCK_ENABLED, true)
+            .putBoolean(KEY_LOCK_BIOMETRIC, enableBiometric)
+            .apply()
+        _settings.update {
+            it.copy(
+                appLockEnabled = true,
+                biometricLockEnabled = enableBiometric,
+                hasBackupPin = true
+            )
+        }
+    }
+
+    fun updateBackupPin(newPin: String) {
+        val hashed = PinHasher.hashPin(newPin)
+        prefs.edit()
+            .putString(KEY_LOCK_PIN_SALT, hashed.saltBase64)
+            .putString(KEY_LOCK_PIN_HASH, hashed.hashBase64)
+            .apply()
+        _settings.update { it.copy(hasBackupPin = true) }
+    }
+
+    fun setBiometricLockEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_LOCK_BIOMETRIC, enabled).apply()
+        _settings.update { it.copy(biometricLockEnabled = enabled) }
+    }
+
+    fun disableAppLock() {
+        prefs.edit()
+            .putBoolean(KEY_LOCK_ENABLED, false)
+            .remove(KEY_LOCK_PIN_SALT)
+            .remove(KEY_LOCK_PIN_HASH)
+            .apply()
+        _settings.update {
+            it.copy(
+                appLockEnabled = false,
+                hasBackupPin = false
+            )
+        }
+    }
+
+    fun verifyBackupPin(candidatePin: String): Boolean {
+        val salt = prefs.getString(KEY_LOCK_PIN_SALT, null) ?: return false
+        val hash = prefs.getString(KEY_LOCK_PIN_HASH, null) ?: return false
+        return PinHasher.verifyPin(candidatePin, salt, hash)
+    }
+
+    fun saveProfile(profile: PhysiqueProfile, markOnboardingComplete: Boolean = true) {
+        prefs.edit().apply {
+            if (profile.weightKg != null && profile.weightKg > 0.0) {
+                putFloat(KEY_PROFILE_WEIGHT_KG, profile.weightKg.toFloat())
+            } else {
+                remove(KEY_PROFILE_WEIGHT_KG)
+            }
+            if (profile.heightCm != null && profile.heightCm > 0.0) {
+                putFloat(KEY_PROFILE_HEIGHT_CM, profile.heightCm.toFloat())
+            } else {
+                remove(KEY_PROFILE_HEIGHT_CM)
+            }
+            if (profile.age != null && profile.age > 0) {
+                putInt(KEY_PROFILE_AGE, profile.age)
+            } else {
+                remove(KEY_PROFILE_AGE)
+            }
+            putString(KEY_PROFILE_SEX, profile.biologicalSex.name)
+            putString(KEY_PROFILE_GOAL, profile.primaryGoal)
+            putString(KEY_PROFILE_EXPERIENCE, profile.experienceLevel)
+            putInt(KEY_PROFILE_DAYS, profile.daysPerWeek.coerceIn(1, 7))
+            putString(KEY_PROFILE_EQUIPMENT, profile.availableEquipment.joinToString(",") { it.name })
+            putString(KEY_PROFILE_NOTES, profile.focusAndNotes.trim())
+            if (markOnboardingComplete) {
+                putBoolean(KEY_ONBOARDING_DONE, true)
+            }
+        }.apply()
+        _profile.value = profile
+        if (markOnboardingComplete) {
+            _hasCompletedOnboarding.value = true
+        }
+    }
+
+    fun skipOnboarding() {
+        prefs.edit().putBoolean(KEY_ONBOARDING_DONE, true).apply()
+        _hasCompletedOnboarding.value = true
+    }
+
+    companion object {
+        private const val KEY_WEIGHT_UNIT = "weight_unit"
+        private const val KEY_DEFAULT_REST = "default_rest_seconds"
+        private const val KEY_SOUND = "timer_sound_enabled"
+        private const val KEY_VIBRATION = "timer_vibration_enabled"
+        private const val KEY_DYNAMIC_COLOR = "dynamic_color_enabled"
+        private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_LOCK_ENABLED = "app_lock_enabled"
+        private const val KEY_LOCK_BIOMETRIC = "app_lock_biometric"
+        private const val KEY_LOCK_PIN_SALT = "app_lock_pin_salt"
+        private const val KEY_LOCK_PIN_HASH = "app_lock_pin_hash"
+        private const val KEY_ONBOARDING_DONE = "onboarding_done"
+        private const val KEY_PROFILE_WEIGHT_KG = "profile_weight_kg"
+        private const val KEY_PROFILE_HEIGHT_CM = "profile_height_cm"
+        private const val KEY_PROFILE_AGE = "profile_age"
+        private const val KEY_PROFILE_SEX = "profile_sex"
+        private const val KEY_PROFILE_GOAL = "profile_goal"
+        private const val KEY_PROFILE_EXPERIENCE = "profile_experience"
+        private const val KEY_PROFILE_DAYS = "profile_days"
+        private const val KEY_PROFILE_EQUIPMENT = "profile_equipment"
+        private const val KEY_PROFILE_NOTES = "profile_notes"
+    }
+}

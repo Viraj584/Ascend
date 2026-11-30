@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Ascend</string>
+    <string name="rest_timer_channel_name">Rest Timer</string>
+    <string name="rest_timer_channel_desc">Alerts when your between-set rest timer finishes</string>
+</resources>

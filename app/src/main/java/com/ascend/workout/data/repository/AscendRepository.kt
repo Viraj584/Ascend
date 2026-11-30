@@ -1,0 +1,459 @@
+package com.ascend.workout.data.repository
+
+import androidx.room.withTransaction
+import com.ascend.workout.data.local.AscendDatabase
+import com.ascend.workout.data.local.SeedData
+import com.ascend.workout.data.local.entity.BodyMetricEntity
+import com.ascend.workout.data.local.entity.ExerciseEntity
+import com.ascend.workout.data.local.entity.RoutineExerciseEntity
+import com.ascend.workout.data.local.entity.RoutineTemplateEntity
+import com.ascend.workout.data.local.entity.RoutineWithExercises
+import com.ascend.workout.data.local.entity.WorkoutSessionEntity
+import com.ascend.workout.data.local.entity.WorkoutSessionWithSets
+import com.ascend.workout.data.local.entity.WorkoutSetEntity
+import com.ascend.workout.domain.ai.ParsedRoutineDraft
+import com.ascend.workout.domain.model.Equipment
+import com.ascend.workout.domain.model.MuscleGroup
+import com.ascend.workout.domain.model.RoutineSource
+import com.ascend.workout.domain.util.WorkoutMath
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+data class RoutineExerciseInput(
+    val exerciseId: Long,
+    val targetSets: Int,
+    val targetRepMin: Int,
+    val targetRepMax: Int,
+    val restSeconds: Int,
+    val notes: String = ""
+)
+
+class AscendRepository(private val db: AscendDatabase) {
+    private val exerciseDao = db.exerciseDao()
+    private val routineDao = db.routineDao()
+    private val workoutDao = db.workoutDao()
+    private val bodyMetricDao = db.bodyMetricDao()
+
+    private val seedMutex = Mutex()
+    @Volatile
+    private var seeded = false
+
+    suspend fun ensureSeeded() {
+        if (seeded) return
+        seedMutex.withLock {
+            if (seeded) return
+            db.withTransaction {
+                if (exerciseDao.count() == 0) {
+                    exerciseDao.insertAll(SeedData.defaultExercises)
+                }
+                if (routineDao.count() == 0) {
+                    val baseTime = System.currentTimeMillis()
+                    val allExercises = exerciseDao.getAllOnce().associateBy { it.name.lowercase() }
+                    SeedData.defaultRoutines.forEachIndexed { rIndex, preset ->
+                        val routineId = routineDao.insertRoutine(
+                            RoutineTemplateEntity(
+                                name = preset.name,
+                                description = preset.description,
+                                splitTag = preset.splitTag,
+                                source = RoutineSource.PRESET,
+                                createdAt = baseTime + rIndex,
+                                updatedAt = baseTime + rIndex
+                            )
+                        )
+                        val routineExercises = preset.exercises.mapIndexedNotNull { index, spec ->
+                            val ex = allExercises[spec.exerciseName.lowercase()] ?: return@mapIndexedNotNull null
+                            RoutineExerciseEntity(
+                                routineId = routineId,
+                                exerciseId = ex.id,
+                                orderIndex = index,
+                                targetSets = spec.sets,
+                                targetRepMin = spec.repMin,
+                                targetRepMax = spec.repMax,
+                                restSeconds = spec.restSeconds
+                            )
+                        }
+                        if (routineExercises.isNotEmpty()) {
+                            routineDao.insertRoutineExercises(routineExercises)
+                        }
+                    }
+                }
+            }
+            seeded = true
+        }
+    }
+
+    fun observeExercises(): Flow<List<ExerciseEntity>> = exerciseDao.observeAll()
+
+    suspend fun getAllExercisesOnce(): List<ExerciseEntity> = exerciseDao.getAllOnce()
+
+    suspend fun createCustomExercise(
+        name: String,
+        muscleGroup: MuscleGroup,
+        equipment: Equipment,
+        instructions: String,
+        defaultRestSeconds: Int
+    ): Long {
+        return exerciseDao.insert(
+            ExerciseEntity(
+                name = name.trim(),
+                muscleGroup = muscleGroup,
+                equipment = equipment,
+                instructions = instructions.trim(),
+                isCustom = true,
+                defaultRestSeconds = defaultRestSeconds.coerceIn(15, 600)
+            )
+        )
+    }
+
+    suspend fun deleteExercise(exercise: ExerciseEntity) {
+        if (exercise.isCustom) {
+            exerciseDao.delete(exercise)
+        }
+    }
+
+    fun observeRoutines(): Flow<List<RoutineWithExercises>> = routineDao.observeRoutinesWithExercises()
+
+    suspend fun getRoutineById(routineId: Long): RoutineWithExercises? =
+        routineDao.getRoutineWithExercises(routineId)
+
+    suspend fun saveRoutine(
+        routineId: Long?,
+        name: String,
+        description: String,
+        splitTag: String,
+        source: RoutineSource,
+        items: List<RoutineExerciseInput>
+    ): Long = db.withTransaction {
+        val now = System.currentTimeMillis()
+        val id = if (routineId == null) {
+            routineDao.insertRoutine(
+                RoutineTemplateEntity(
+                    name = name.trim(),
+                    description = description.trim(),
+                    splitTag = splitTag.trim().ifBlank { "Custom" },
+                    source = source,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+        } else {
+            val existing = routineDao.getRoutineWithExercises(routineId)?.routine
+            routineDao.updateRoutine(
+                RoutineTemplateEntity(
+                    id = routineId,
+                    name = name.trim(),
+                    description = description.trim(),
+                    splitTag = splitTag.trim().ifBlank { "Custom" },
+                    source = existing?.source ?: source,
+                    createdAt = existing?.createdAt ?: now,
+                    updatedAt = now
+                )
+            )
+            routineDao.deleteRoutineExercises(routineId)
+            routineId
+        }
+
+        val entities = items.mapIndexed { index, item ->
+            RoutineExerciseEntity(
+                routineId = id,
+                exerciseId = item.exerciseId,
+                orderIndex = index,
+                targetSets = item.targetSets.coerceIn(1, 20),
+                targetRepMin = item.targetRepMin.coerceIn(1, 100),
+                targetRepMax = item.targetRepMax.coerceAtLeast(item.targetRepMin).coerceIn(1, 100),
+                restSeconds = item.restSeconds.coerceIn(15, 600),
+                notes = item.notes.trim()
+            )
+        }
+        routineDao.insertRoutineExercises(entities)
+        id
+    }
+
+    suspend fun deleteRoutine(routineId: Long) {
+        routineDao.deleteRoutineById(routineId)
+    }
+
+    suspend fun importAiRoutines(drafts: List<ParsedRoutineDraft>): List<Long> = db.withTransaction {
+        val existingByName = exerciseDao.getAllOnce().associateBy { it.name.trim().lowercase() }.toMutableMap()
+        val createdIds = mutableListOf<Long>()
+        val baseTime = System.currentTimeMillis()
+
+        drafts.forEachIndexed { rIndex, draft ->
+            val routineId = routineDao.insertRoutine(
+                RoutineTemplateEntity(
+                    name = draft.name.trim(),
+                    description = draft.description.trim(),
+                    splitTag = draft.splitTag.trim().ifBlank { "AI Plan" },
+                    source = RoutineSource.AI_JSON,
+                    createdAt = baseTime + rIndex,
+                    updatedAt = baseTime + rIndex
+                )
+            )
+            val routineExercises = draft.exercises.mapIndexed { index, exDraft ->
+                val lookupKey = exDraft.name.trim().lowercase()
+                val existing = existingByName[lookupKey]
+                val exerciseId = if (existing != null) {
+                    existing.id
+                } else {
+                    val created = ExerciseEntity(
+                        name = exDraft.name.trim(),
+                        muscleGroup = exDraft.muscleGroup,
+                        equipment = exDraft.equipment,
+                        instructions = exDraft.notes.trim(),
+                        isCustom = true,
+                        defaultRestSeconds = exDraft.restSeconds
+                    )
+                    val newId = exerciseDao.insert(created)
+                    existingByName[lookupKey] = created.copy(id = newId)
+                    newId
+                }
+                RoutineExerciseEntity(
+                    routineId = routineId,
+                    exerciseId = exerciseId,
+                    orderIndex = index,
+                    targetSets = exDraft.targetSets,
+                    targetRepMin = exDraft.targetRepMin,
+                    targetRepMax = exDraft.targetRepMax,
+                    restSeconds = exDraft.restSeconds,
+                    notes = exDraft.notes.trim()
+                )
+            }
+            routineDao.insertRoutineExercises(routineExercises)
+            createdIds.add(routineId)
+        }
+        createdIds
+    }
+
+    fun observeActiveSession(): Flow<WorkoutSessionWithSets?> = workoutDao.observeActiveSession()
+
+    fun observeCompletedSessions(): Flow<List<WorkoutSessionWithSets>> =
+        workoutDao.observeCompletedSessions()
+
+    fun observeCompletedSetsForExercise(exerciseId: Long): Flow<List<WorkoutSetEntity>> =
+        workoutDao.observeCompletedSetsForExercise(exerciseId)
+
+    suspend fun startEmptyWorkout(name: String = "Quick Workout"): Long = db.withTransaction {
+        workoutDao.getActiveSessionOnce()?.let { return@withTransaction it.session.id }
+        workoutDao.insertSession(
+            WorkoutSessionEntity(
+                routineId = null,
+                name = name.trim().ifBlank { "Quick Workout" },
+                startedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun startWorkoutFromRoutine(routineId: Long): Long = db.withTransaction {
+        workoutDao.getActiveSessionOnce()?.let { return@withTransaction it.session.id }
+        val routineWithExercises = routineDao.getRoutineWithExercises(routineId)
+            ?: return@withTransaction startEmptyWorkout()
+
+        val sessionId = workoutDao.insertSession(
+            WorkoutSessionEntity(
+                routineId = routineWithExercises.routine.id,
+                name = routineWithExercises.routine.name,
+                startedAt = System.currentTimeMillis()
+            )
+        )
+
+        val orderedExercises = routineWithExercises.exercises.sortedBy { it.routineExercise.orderIndex }
+        val setsToInsert = mutableListOf<WorkoutSetEntity>()
+
+        orderedExercises.forEachIndexed { orderIdx, item ->
+            val prevSets = getLastSessionSetsForExercise(item.exercise.id, excludeSessionId = sessionId)
+            val targetCount = item.routineExercise.targetSets.coerceAtLeast(1)
+            for (setIdx in 1..targetCount) {
+                val prevMatch = prevSets.getOrNull(setIdx - 1) ?: prevSets.lastOrNull()
+                setsToInsert.add(
+                    WorkoutSetEntity(
+                        sessionId = sessionId,
+                        exerciseId = item.exercise.id,
+                        exerciseOrder = orderIdx,
+                        setNumber = setIdx,
+                        weightKg = prevMatch?.weightKg ?: 0.0,
+                        reps = prevMatch?.reps ?: item.routineExercise.targetRepMin,
+                        isWarmup = false,
+                        isCompleted = false
+                    )
+                )
+            }
+        }
+        if (setsToInsert.isNotEmpty()) {
+            workoutDao.insertSets(setsToInsert)
+        }
+        sessionId
+    }
+
+    suspend fun getLastSessionSetsForExercise(
+        exerciseId: Long,
+        excludeSessionId: Long = -1L
+    ): List<WorkoutSetEntity> {
+        val allPrev = workoutDao.getPreviousWorkingSetsForExercise(exerciseId, excludeSessionId)
+        val latestSessionId = allPrev.firstOrNull()?.sessionId ?: return emptyList()
+        return allPrev.filter { it.sessionId == latestSessionId }.sortedBy { it.setNumber }
+    }
+
+    suspend fun addExerciseToActiveSession(sessionId: Long, exerciseId: Long) = db.withTransaction {
+        val nextOrder = workoutDao.getMaxExerciseOrder(sessionId) + 1
+        val prevSets = getLastSessionSetsForExercise(exerciseId, excludeSessionId = sessionId)
+        val firstPrev = prevSets.firstOrNull()
+        workoutDao.insertSet(
+            WorkoutSetEntity(
+                sessionId = sessionId,
+                exerciseId = exerciseId,
+                exerciseOrder = nextOrder,
+                setNumber = 1,
+                weightKg = firstPrev?.weightKg ?: 0.0,
+                reps = firstPrev?.reps ?: 8
+            )
+        )
+    }
+
+    suspend fun addSetToExerciseInSession(
+        sessionId: Long,
+        exerciseId: Long,
+        exerciseOrder: Int
+    ) = db.withTransaction {
+        val existingSets = workoutDao.getSetsForSession(sessionId)
+            .filter { it.exerciseId == exerciseId && it.exerciseOrder == exerciseOrder }
+        val nextSetNumber = (existingSets.maxOfOrNull { it.setNumber } ?: 0) + 1
+        val templateSet = existingSets.lastOrNull()
+        workoutDao.insertSet(
+            WorkoutSetEntity(
+                sessionId = sessionId,
+                exerciseId = exerciseId,
+                exerciseOrder = exerciseOrder,
+                setNumber = nextSetNumber,
+                weightKg = templateSet?.weightKg ?: 0.0,
+                reps = templateSet?.reps ?: 8
+            )
+        )
+    }
+
+    suspend fun updateSetValues(
+        set: WorkoutSetEntity,
+        weightKg: Double,
+        reps: Int,
+        rpe: Float?,
+        isWarmup: Boolean
+    ) {
+        val updated = set.copy(
+            weightKg = weightKg.coerceAtLeast(0.0),
+            reps = reps.coerceAtLeast(0),
+            rpe = rpe?.coerceIn(5.0f, 10.0f),
+            isWarmup = isWarmup
+        )
+        workoutDao.updateSet(updated)
+    }
+
+    suspend fun toggleSetCompleted(set: WorkoutSetEntity): Boolean = db.withTransaction {
+        val nowCompleted = !set.isCompleted
+        val isPr = if (nowCompleted && !set.isWarmup && set.weightKg > 0.0 && set.reps > 0) {
+            val historical = workoutDao.getPreviousWorkingSetsForExercise(
+                exerciseId = set.exerciseId,
+                excludeSessionId = set.sessionId
+            )
+            val bestHistorical1Rm = historical.maxOfOrNull {
+                WorkoutMath.estimatedOneRepMaxKg(it.weightKg, it.reps)
+            } ?: 0.0
+            val current1Rm = WorkoutMath.estimatedOneRepMaxKg(set.weightKg, set.reps)
+            historical.isNotEmpty() && current1Rm > bestHistorical1Rm + 0.01
+        } else {
+            false
+        }
+
+        workoutDao.updateSet(
+            set.copy(
+                isCompleted = nowCompleted,
+                completedAt = if (nowCompleted) System.currentTimeMillis() else null,
+                isPr = isPr
+            )
+        )
+        nowCompleted
+    }
+
+    suspend fun deleteSet(setId: Long) {
+        workoutDao.deleteSetById(setId)
+    }
+
+    suspend fun removeExerciseFromSession(sessionId: Long, exerciseId: Long, exerciseOrder: Int) {
+        workoutDao.deleteExerciseFromSession(sessionId, exerciseId, exerciseOrder)
+    }
+
+    suspend fun updateActiveSessionMeta(session: WorkoutSessionEntity, name: String, notes: String) {
+        workoutDao.updateSession(
+            session.copy(
+                name = name.trim().ifBlank { session.name },
+                notes = notes
+            )
+        )
+    }
+
+    suspend fun finishActiveWorkout(sessionId: Long, notes: String): WorkoutSessionEntity? =
+        db.withTransaction {
+            val sessionWithSets = workoutDao.getSessionWithSets(sessionId) ?: return@withTransaction null
+            val completedVolume = sessionWithSets.sets
+                .filter { it.set.isCompleted && !it.set.isWarmup }
+                .sumOf { it.set.weightKg * it.set.reps }
+
+            val finished = sessionWithSets.session.copy(
+                finishedAt = System.currentTimeMillis(),
+                notes = notes.trim(),
+                totalVolumeKg = completedVolume
+            )
+            workoutDao.updateSession(finished)
+            finished
+        }
+
+    suspend fun discardActiveWorkout(sessionId: Long) {
+        workoutDao.deleteSessionById(sessionId)
+    }
+
+    suspend fun deleteCompletedSession(sessionId: Long) {
+        workoutDao.deleteSessionById(sessionId)
+    }
+
+    fun observeBodyMetrics(): Flow<List<BodyMetricEntity>> = bodyMetricDao.observeAll()
+
+    suspend fun logBodyMetric(
+        weightKg: Double?,
+        bodyFatPercent: Float?,
+        waistCm: Double?,
+        chestCm: Double?,
+        armCm: Double?,
+        thighCm: Double?,
+        notes: String
+    ): Long {
+        return bodyMetricDao.insert(
+            BodyMetricEntity(
+                recordedAt = System.currentTimeMillis(),
+                weightKg = weightKg,
+                bodyFatPercent = bodyFatPercent,
+                waistCm = waistCm,
+                chestCm = chestCm,
+                armCm = armCm,
+                thighCm = thighCm,
+                notes = notes.trim()
+            )
+        )
+    }
+
+    suspend fun deleteBodyMetric(id: Long) {
+        bodyMetricDao.deleteById(id)
+    }
+
+    suspend fun seedBaselineBodyWeightIfEmpty(weightKg: Double) {
+        if (weightKg <= 0.0) return
+        val existingWithWeight = bodyMetricDao.getAllOnce().any { it.weightKg != null }
+        if (!existingWithWeight) {
+            bodyMetricDao.insert(
+                BodyMetricEntity(
+                    recordedAt = System.currentTimeMillis(),
+                    weightKg = weightKg,
+                    notes = "Starting baseline"
+                )
+            )
+        }
+    }
+}

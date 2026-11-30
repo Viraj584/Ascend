@@ -1,0 +1,131 @@
+package com.ascend.workout.domain.util
+
+import com.ascend.workout.domain.model.BiologicalSex
+import com.ascend.workout.domain.model.WeightUnit
+import java.util.Locale
+import kotlin.math.roundToInt
+
+object WorkoutMath {
+    private const val LBS_PER_KG = 2.20462262185
+    private const val CM_PER_INCH = 2.54
+
+    fun kgToLbs(kg: Double): Double = kg * LBS_PER_KG
+
+    fun lbsToKg(lbs: Double): Double = lbs / LBS_PER_KG
+
+    fun toDisplayWeight(kg: Double, unit: WeightUnit): Double = when (unit) {
+        WeightUnit.KG -> kg
+        WeightUnit.LBS -> kgToLbs(kg)
+    }
+
+    fun toCanonicalKg(displayValue: Double, unit: WeightUnit): Double = when (unit) {
+        WeightUnit.KG -> displayValue
+        WeightUnit.LBS -> lbsToKg(displayValue)
+    }
+
+    fun formatWeightNumber(kg: Double, unit: WeightUnit): String {
+        val value = toDisplayWeight(kg, unit)
+        val rounded = (value * 10.0).roundToInt() / 10.0
+        return if (rounded % 1.0 == 0.0) {
+            rounded.toInt().toString()
+        } else {
+            String.format(Locale.US, "%.1f", rounded)
+        }
+    }
+
+    fun formatWeight(kg: Double, unit: WeightUnit): String =
+        "${formatWeightNumber(kg, unit)} ${unit.label}"
+
+    fun cmToInches(cm: Double): Double = cm / CM_PER_INCH
+
+    fun inchesToCm(inches: Double): Double = inches * CM_PER_INCH
+
+    fun toDisplayLength(cm: Double, unit: WeightUnit): Double = when (unit) {
+        WeightUnit.KG -> cm
+        WeightUnit.LBS -> cmToInches(cm)
+    }
+
+    fun toCanonicalCm(displayValue: Double, unit: WeightUnit): Double = when (unit) {
+        WeightUnit.KG -> displayValue
+        WeightUnit.LBS -> inchesToCm(displayValue)
+    }
+
+    fun formatLength(cm: Double, unit: WeightUnit): String {
+        val value = toDisplayLength(cm, unit)
+        val rounded = (value * 10.0).roundToInt() / 10.0
+        return "${String.format(Locale.US, "%.1f", rounded)} ${unit.lengthLabel}"
+    }
+
+    /**
+     * Epley estimated 1RM formula in kg.
+     */
+    fun estimatedOneRepMaxKg(weightKg: Double, reps: Int): Double {
+        if (weightKg <= 0.0 || reps <= 0) return 0.0
+        if (reps == 1) return weightKg
+        return weightKg * (1.0 + reps / 30.0)
+    }
+
+    fun formatDurationSeconds(totalSeconds: Long): String {
+        val clamped = totalSeconds.coerceAtLeast(0L)
+        val hours = clamped / 3600
+        val minutes = (clamped % 3600) / 60
+        val seconds = clamped % 60
+        return if (hours > 0) {
+            String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        } else {
+            String.format(Locale.US, "%02d:%02d", minutes, seconds)
+        }
+    }
+
+    fun feetInchesToCm(feet: Int, inches: Double): Double {
+        val totalInches = (feet.coerceAtLeast(0) * 12.0) + inches.coerceAtLeast(0.0)
+        return inchesToCm(totalInches)
+    }
+
+    fun cmToFeetAndInches(cm: Double): Pair<Int, Int> {
+        val totalInches = cmToInches(cm.coerceAtLeast(0.0)).roundToInt()
+        val feet = totalInches / 12
+        val inches = totalInches % 12
+        return feet to inches
+    }
+
+    fun formatHeight(cm: Double, unit: WeightUnit): String = when (unit) {
+        WeightUnit.KG -> "${cm.roundToInt()} cm"
+        WeightUnit.LBS -> {
+            val (ft, inc) = cmToFeetAndInches(cm)
+            "${ft}ft ${inc}in"
+        }
+    }
+
+    fun calculateBmi(weightKg: Double?, heightCm: Double?): Double? {
+        if (weightKg == null || heightCm == null || weightKg <= 0.0 || heightCm <= 0.0) return null
+        val meters = heightCm / 100.0
+        return weightKg / (meters * meters)
+    }
+
+    fun bmiCategory(bmi: Double): String = when {
+        bmi < 18.5 -> "Underweight"
+        bmi < 25.0 -> "Normal"
+        bmi < 30.0 -> "Overweight"
+        else -> "Obese"
+    }
+
+    /**
+     * Mifflin-St Jeor resting BMR estimate in kcal/day.
+     */
+    fun estimatedBmrKcal(
+        weightKg: Double?,
+        heightCm: Double?,
+        age: Int?,
+        sex: BiologicalSex
+    ): Int? {
+        if (weightKg == null || heightCm == null || age == null) return null
+        if (weightKg <= 0.0 || heightCm <= 0.0 || age <= 0) return null
+        val sexOffset = when (sex) {
+            BiologicalSex.MALE -> 5.0
+            BiologicalSex.FEMALE -> -161.0
+            BiologicalSex.OTHER, BiologicalSex.UNSPECIFIED -> -78.0
+        }
+        return (10.0 * weightKg + 6.25 * heightCm - 5.0 * age + sexOffset).roundToInt()
+    }
+}
