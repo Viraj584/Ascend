@@ -4,6 +4,18 @@
 
 ---
 
+## Screenshots
+
+Tap a screenshot to view it at full resolution. The workout history and physique measurements are sample data.
+
+| Workout | Live workout & rest timer | Progress |
+| :---: | :---: | :---: |
+| [![Workout home with options to start an empty session or a Push/Pull/Legs routine](docs/screenshots/workout.webp)](docs/screenshots/workout.webp) | [![Bench press log with one set complete and the rest timer counting down](docs/screenshots/logger.webp)](docs/screenshots/logger.webp) | [![Progress dashboard with workout totals and a six-week training volume chart](docs/screenshots/progress.webp)](docs/screenshots/progress.webp) |
+
+| Routine templates | AI Routine Builder | Exercise library |
+| :---: | :---: | :---: |
+| [![Push and Pull templates with exercises, set counts, and rep targets](docs/screenshots/routines.webp)](docs/screenshots/routines.webp) | [![Split configuration with goal, experience, training days, session duration, and equipment](docs/screenshots/ai-builder.webp)](docs/screenshots/ai-builder.webp) | [![Searchable exercise list with muscle group and equipment filters](docs/screenshots/exercises.webp)](docs/screenshots/exercises.webp) |
+
 ## Key Features
 
 ### 1. Physique & Training Setup
