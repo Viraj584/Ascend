@@ -2,6 +2,8 @@
 
 **Ascend** (`com.ascend.workout`) is a 100% offline-first Native Android gym workout tracker built with **Kotlin**, **Jetpack Compose (Material 3)**, **Room**, and **Kotlinx Serialization**. Designed around a minimal, warm-charcoal Material You dark UI, it pairs zero-friction set logging with an **AI Prompt → JSON Routine Importer** so you can generate custom splits with any external LLM without accounts, subscriptions, or network permissions.
 
+Install the signed APK on Android 9 or newer. Version 1.0.1 updates the published 1.0.0 release in place and keeps your workout history. [Download Ascend 1.0.1](https://github.com/rushabhp-droid/Ascend/releases/download/v1.0.1/Ascend-1.0.1.apk)
+
 ---
 
 ## Screenshots
@@ -39,7 +41,13 @@ Tap a screenshot to view it at full resolution. The workout history and physique
 ### 4. Exercise Library, Analytics & Body Log
 - Searchable exercise catalog filterable by muscle group and equipment, with custom exercise creation, form cues, and per-exercise estimated 1RM progression charts.
 - Lifetime workout KPIs, weekly volume trend chart, inspectable session history, and a bodyweight/body-fat/circumference log.
-- One-tap **Full JSON Backup Export** via the Android Share sheet, **System / Light / Dark Theme** with manual override and optional **Android 12+ Material You Dynamic Color**, and **App Lock** (AndroidX Biometric fingerprint unlock with PBKDF2-salted backup PIN).
+- System, Light, and Dark themes with optional Material You Dynamic Color on Android 12+.
+
+### App Lock & Backups
+
+- With App Lock enabled, unlock with your backup PIN or fingerprint. Five incorrect PIN submissions trigger a 30-second PIN cooldown. Restarting Ascend preserves the retry count and any active cooldown.
+- Export a full JSON backup through the Android share sheet in Settings. If sharing sends Ascend to the background, App Lock requires authentication when you return.
+- Android cloud backup and device-to-device transfer exclude the workout database and app preferences, including your profile and PIN verification data.
 
 ---
 
@@ -152,7 +160,7 @@ Use `./build-apk.sh` (auto-discovers JDK `17`–`25` and the Android SDK, uses l
 ./build-apk.sh release --install  # Installs the minified release build via adb
 ```
 
-The script signs local release APKs with this machine's debug key so they can update a debug installation signed on the same machine. For distribution, sign the release with your private release or upload key.
+The script signs local release APKs with this machine's debug key so they can update a debug installation signed on the same machine. GitHub release APKs use the project’s release signing key so Android can install updates over earlier published versions.
 
 ### Unit Tests
 Unit tests live under `app/src/test/java/com/ascend/workout/` (`WorkoutMathTest`, `AiRoutineCodecTest`):
