@@ -5,6 +5,7 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
 import com.ascend.workout.data.preferences.UserPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,17 +23,13 @@ class AppLockManager(
     private val _isLocked = MutableStateFlow(shouldRequireLock())
     val isLocked: StateFlow<Boolean> = _isLocked.asStateFlow()
 
-    @Volatile
-    private var isBiometricDialogActive = false
-
     private fun shouldRequireLock(): Boolean {
         val settings = preferences.settings.value
-        return settings.appLockEnabled && settings.hasBackupPin
+        return settings.appLockEnabled
     }
 
     fun unlock() {
         preferences.resetPinAttempts()
-        isBiometricDialogActive = false
         _isLocked.value = false
     }
 
@@ -43,7 +40,6 @@ class AppLockManager(
     }
 
     fun onAppBackgrounded() {
-        if (isBiometricDialogActive) return
         if (shouldRequireLock()) {
             _isLocked.value = true
         }
@@ -77,12 +73,12 @@ class AppLockManager(
             executor,
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    isBiometricDialogActive = false
-                    onAuthenticated()
+                    if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                        onAuthenticated()
+                    }
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    isBiometricDialogActive = false
                     when (errorCode) {
                         BiometricPrompt.ERROR_NEGATIVE_BUTTON,
                         BiometricPrompt.ERROR_USER_CANCELED,
@@ -104,7 +100,6 @@ class AppLockManager(
             .setNegativeButtonText("Use PIN")
             .build()
 
-        isBiometricDialogActive = true
         prompt.authenticate(promptInfo)
     }
 

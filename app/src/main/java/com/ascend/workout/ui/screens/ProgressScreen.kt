@@ -2,7 +2,9 @@ package com.ascend.workout.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -31,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -50,6 +55,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ascend.workout.R
 import com.ascend.workout.data.local.entity.BodyMetricEntity
 import com.ascend.workout.data.local.entity.WorkoutSessionWithSets
+import com.ascend.workout.domain.analytics.ConsistencySummary
+import com.ascend.workout.domain.analytics.MesocycleStatus
+import com.ascend.workout.domain.analytics.MuscleRecoveryStatus
+import com.ascend.workout.domain.analytics.RecoveryLevel
+import com.ascend.workout.domain.model.ExerciseTrackingType
 import com.ascend.workout.domain.model.WeightUnit
 import com.ascend.workout.domain.util.WorkoutMath
 import com.ascend.workout.ui.components.AscendCard
@@ -58,8 +68,8 @@ import com.ascend.workout.ui.components.PillBadge
 import com.ascend.workout.ui.components.StatTile
 import com.ascend.workout.ui.components.TrendLineChart
 import com.ascend.workout.ui.viewmodel.BodyStatsSummaryUi
-import com.ascend.workout.ui.viewmodel.MuscleWeeklySetCount
 import com.ascend.workout.ui.viewmodel.ProgressAndLibraryViewModel
+import com.ascend.workout.ui.viewmodel.ProgressOverviewUi
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -154,13 +164,11 @@ fun ProgressScreen(
         if (selectedTab == 0) {
             AnalyticsAndHistoryTab(
                 bodyStats = bodyStats,
-                totalWorkouts = overview.totalWorkouts,
-                totalVolumeKg = overview.totalVolumeKg,
-                totalPrs = overview.totalPrs,
-                weeklyVolumePoints = overview.weeklyVolumePoints,
-                weeklyHardSetsByMuscle = overview.weeklyHardSetsByMuscle,
+                overview = overview,
                 sessions = sessions,
                 unit = settings.weightUnit,
+                onToggleDeload = viewModel::setDeloadModeEnabled,
+                onResetMesocycle = viewModel::resetMesocycleBlock,
                 onInspectSession = { inspectedSession = it },
                 onEditPhysiqueProfile = onEditPhysiqueProfile
             )
@@ -290,24 +298,25 @@ private fun BodyStatsSummaryCard(
 @Composable
 private fun AnalyticsAndHistoryTab(
     bodyStats: BodyStatsSummaryUi,
-    totalWorkouts: Int,
-    totalVolumeKg: Double,
-    totalPrs: Int,
-    weeklyVolumePoints: List<ChartPoint>,
-    weeklyHardSetsByMuscle: List<MuscleWeeklySetCount>,
+    overview: ProgressOverviewUi,
     sessions: List<WorkoutSessionWithSets>,
     unit: WeightUnit,
+    onToggleDeload: (Boolean) -> Unit,
+    onResetMesocycle: () -> Unit,
     onInspectSession: (WorkoutSessionWithSets) -> Unit,
     onEditPhysiqueProfile: () -> Unit
 ) {
     val dateFormatter = remember { SimpleDateFormat("EEE, MMM d • h:mm a", Locale.US) }
 
+    val activeRecovery = remember(overview.muscleReadiness) {
+        overview.muscleReadiness.filter { it.hoursSinceLastTrained != null }.sortedBy { it.readinessPercent }
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
+        item(key = "body_stats", contentType = "body_stats") {
             BodyStatsSummaryCard(
                 stats = bodyStats,
                 unit = unit,
@@ -315,46 +324,87 @@ private fun AnalyticsAndHistoryTab(
             )
         }
 
-        item {
+        item(key = "workout_totals", contentType = "workout_totals") {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatTile(
                     label = "Workouts",
-                    value = totalWorkouts.toString(),
+                    value = overview.totalWorkouts.toString(),
                     modifier = Modifier.weight(1f)
                 )
                 StatTile(
                     label = "Total PRs",
-                    value = totalPrs.toString(),
+                    value = overview.totalPrs.toString(),
                     accentColor = MaterialTheme.colorScheme.tertiary,
                     modifier = Modifier.weight(1f)
                 )
             }
         }
 
-        item {
+        if (overview.totalPrs > 0) {
+            item(key = "pr_breakdown", contentType = "pr_breakdown") {
+                AscendCard {
+                    Text("PR Breakdown", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PillBadge(
+                            text = "${overview.oneRmPrs} 1RM/Peak",
+                            backgroundColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                        PillBadge(
+                            text = "${overview.repPrs} Rep PR",
+                            backgroundColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        PillBadge(
+                            text = "${overview.volumePrs} Vol PR",
+                            backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
+            }
+        }
+
+        item(key = "lifetime_volume", contentType = "lifetime_volume") {
             StatTile(
                 label = "Lifetime Working Volume",
-                value = WorkoutMath.formatWeight(totalVolumeKg, unit),
+                value = WorkoutMath.formatWeight(overview.totalVolumeKg, unit),
                 accentColor = MaterialTheme.colorScheme.secondary
             )
         }
 
-        item {
+        item(key = "consistency", contentType = "consistency") {
+            ConsistencyHeatmapCard(consistency = overview.consistency)
+        }
+
+        item(key = "mesocycle", contentType = "mesocycle") {
+            MesocycleStatusCard(
+                status = overview.mesocycleStatus,
+                onToggleDeload = onToggleDeload,
+                onResetBlock = onResetMesocycle
+            )
+        }
+
+        item(key = "weekly_volume", contentType = "weekly_volume") {
             AscendCard {
                 Text("Weekly Volume (${unit.label})", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(10.dp))
                 TrendLineChart(
-                    points = weeklyVolumePoints,
+                    points = overview.weeklyVolumePoints,
                     lineColor = MaterialTheme.colorScheme.primary,
                     unitSuffix = " ${unit.label}"
                 )
             }
         }
 
-        if (weeklyHardSetsByMuscle.isNotEmpty()) {
-            item {
-                val maxSets = remember(weeklyHardSetsByMuscle) {
-                    (weeklyHardSetsByMuscle.maxOfOrNull { it.setCount } ?: 1).coerceAtLeast(1)
+        if (overview.weeklyHardSetsByMuscle.isNotEmpty()) {
+            item(key = "hard_sets", contentType = "hard_sets") {
+                val maxSets = remember(overview.weeklyHardSetsByMuscle) {
+                    (overview.weeklyHardSetsByMuscle.maxOfOrNull { it.setCount } ?: 1).coerceAtLeast(1)
                 }
                 AscendCard {
                     Text(
@@ -362,7 +412,7 @@ private fun AnalyticsAndHistoryTab(
                         style = MaterialTheme.typography.titleMedium
                     )
                     Spacer(Modifier.height(8.dp))
-                    weeklyHardSetsByMuscle.forEach { item ->
+                    overview.weeklyHardSetsByMuscle.forEach { item ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -395,7 +445,13 @@ private fun AnalyticsAndHistoryTab(
             }
         }
 
-        item {
+        if (activeRecovery.isNotEmpty()) {
+            item(key = "readiness", contentType = "readiness") {
+                MuscleReadinessCard(statuses = activeRecovery)
+            }
+        }
+
+        item(key = "history_heading", contentType = "history_heading") {
             Text(
                 text = "Workout History",
                 style = MaterialTheme.typography.titleLarge,
@@ -404,7 +460,7 @@ private fun AnalyticsAndHistoryTab(
         }
 
         if (sessions.isEmpty()) {
-            item {
+            item(key = "empty_history", contentType = "empty_history") {
                 AscendCard {
                     Text(
                         "No completed workouts yet. Finish your first session in the Workout tab!",
@@ -419,7 +475,7 @@ private fun AnalyticsAndHistoryTab(
                 contentType = { "session_history" }
             ) { sw ->
                 val durationSec = ((sw.session.finishedAt ?: sw.session.startedAt) - sw.session.startedAt) / 1000L
-                val prCount = sw.sets.count { it.set.isPr }
+                val prCount = sw.sets.count { it.set.hasAnyPr }
                 val completedSets = sw.sets.count { it.set.isCompleted }
                 AscendCard(modifier = Modifier.clickable { onInspectSession(sw) }) {
                     Row(
@@ -531,10 +587,29 @@ private fun SessionDetailSheet(
                     Spacer(Modifier.height(4.dp))
                     entry.value.forEachIndexed { idx, sw ->
                         val s = sw.set
+                        val ex = sw.exercise
                         val prefix = if (s.isWarmup) "W" else "${idx + 1}"
-                        val prTag = if (s.isPr) "  ★ PR" else ""
+                        val prTags = buildList {
+                            if (s.isPr) add(if (ex.trackingType == ExerciseTrackingType.WEIGHT_REPS) "1RM" else "PR")
+                            if (s.isRepPr) add("REP")
+                            if (s.isVolumePr) add("VOL")
+                        }
+                        val prTag = if (prTags.isNotEmpty()) "  ★ ${prTags.joinToString("·")}" else ""
+                        val metricDesc = when (ex.trackingType) {
+                            ExerciseTrackingType.TIMED -> {
+                                val load = if (s.weightKg > 0.0) "+${WorkoutMath.formatWeight(s.weightKg, unit)} · " else ""
+                                "$load${s.durationSeconds ?: 0}s"
+                            }
+                            ExerciseTrackingType.CARDIO -> {
+                                val dist = WorkoutMath.formatDistance(s.distanceMeters ?: 0.0, unit)
+                                val dur = WorkoutMath.formatDurationSeconds((s.durationSeconds ?: 0).toLong())
+                                "$dist · $dur"
+                            }
+                            ExerciseTrackingType.WEIGHT_REPS ->
+                                "${WorkoutMath.formatWeight(s.weightKg, unit)} × ${s.reps} reps"
+                        }
                         Text(
-                            text = "Set $prefix: ${WorkoutMath.formatWeight(s.weightKg, unit)} × ${s.reps} reps$prTag",
+                            text = "Set $prefix: $metricDesc$prTag",
                             color = if (s.isCompleted) {
                                 MaterialTheme.colorScheme.onSurface
                             } else {
@@ -579,7 +654,7 @@ private fun BodyMetricsTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
+        item(key = "body_stats", contentType = "body_stats") {
             BodyStatsSummaryCard(
                 stats = bodyStats,
                 unit = unit,
@@ -587,7 +662,7 @@ private fun BodyMetricsTab(
             )
         }
 
-        item {
+        item(key = "log_measurements", contentType = "log_measurements") {
             Button(
                 onClick = onOpenLogDialog,
                 modifier = Modifier.fillMaxWidth()
@@ -598,7 +673,7 @@ private fun BodyMetricsTab(
             }
         }
 
-        item {
+        item(key = "weight_trend", contentType = "weight_trend") {
             AscendCard {
                 Text("Bodyweight Trend (${unit.label})", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(10.dp))
@@ -611,7 +686,7 @@ private fun BodyMetricsTab(
         }
 
         if (metrics.isEmpty()) {
-            item {
+            item(key = "empty_metrics", contentType = "empty_metrics") {
                 AscendCard {
                     Text(
                         "No body measurements logged yet.",
@@ -775,4 +850,189 @@ private fun LogBodyMetricDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
+}
+
+@Composable
+private fun ConsistencyHeatmapCard(consistency: ConsistencySummary) {
+    val weekProgress = (consistency.workoutsThisWeek.toFloat() / consistency.weeklyGoal.toFloat())
+        .coerceIn(0f, 1f)
+    AscendCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Consistency & Streak", style = MaterialTheme.typography.titleMedium)
+            PillBadge(
+                text = "${consistency.weeklyStreakCount}w streak",
+                backgroundColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "This week: ${consistency.workoutsThisWeek} / ${consistency.weeklyGoal} workouts",
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "${consistency.activeDaysLast84} active days (12 wk)",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        LinearProgressIndicator(
+            progress = { weekProgress },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(999.dp)),
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(end = 4.dp)
+            ) {
+                listOf("M", "", "W", "", "F", "", "S").forEach { lbl ->
+                    Box(
+                        modifier = Modifier.size(14.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = lbl,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            consistency.heatmapWeeks.forEach { weekDays ->
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    weekDays.forEach { day ->
+                        val cellColor = when (day.intensityLevel) {
+                            3 -> MaterialTheme.colorScheme.primary
+                            2 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                            1 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(cellColor)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MesocycleStatusCard(
+    status: MesocycleStatus,
+    onToggleDeload: (Boolean) -> Unit,
+    onResetBlock: () -> Unit
+) {
+    AscendCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                Text("Mesocycle & Deload", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = status.summaryText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (status.deloadSuggested || status.deloadModeActive) {
+                        MaterialTheme.colorScheme.tertiary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
+            Switch(
+                checked = status.deloadModeActive,
+                onCheckedChange = onToggleDeload
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (status.recentAvgRpe != null) {
+                    "14d Avg RPE: ${"%.1f".format(status.recentAvgRpe)}"
+                } else {
+                    "Log RPE on sets for fatigue tracking"
+                },
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            TextButton(onClick = onResetBlock) {
+                Text("Start Block Wk 1")
+            }
+        }
+    }
+}
+
+@Composable
+private fun MuscleReadinessCard(statuses: List<MuscleRecoveryStatus>) {
+    AscendCard {
+        Text("Muscle Readiness", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+        statuses.forEach { st ->
+            val barColor = when (st.level) {
+                RecoveryLevel.READY -> MaterialTheme.colorScheme.primary
+                RecoveryLevel.RECOVERING -> MaterialTheme.colorScheme.secondary
+                RecoveryLevel.FATIGUED -> MaterialTheme.colorScheme.error
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = st.muscleGroup.displayName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.width(96.dp)
+                )
+                LinearProgressIndicator(
+                    progress = { (st.readinessPercent / 100f).coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                    color = barColor,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                )
+                Text(
+                    text = "${st.readinessPercent}%",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = barColor
+                )
+            }
+        }
+    }
 }

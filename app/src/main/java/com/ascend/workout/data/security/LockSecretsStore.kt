@@ -38,7 +38,7 @@ class LockSecretsStore(context: Context) {
         val failures = decryptString(prefs.getString(KEY_PIN_FAILURES_ENC, null))?.toIntOrNull() ?: 0
         val retryAt = decryptString(prefs.getString(KEY_PIN_RETRY_AT_ENC, null))?.toLongOrNull() ?: 0L
         return LockSecretsSnapshot(
-            appLockEnabled = rawLockEnabled && !salt.isNullOrBlank() && !hash.isNullOrBlank(),
+            appLockEnabled = rawLockEnabled,
             biometricEnabled = rawBio,
             pinSaltBase64 = salt,
             pinHashBase64 = hash,

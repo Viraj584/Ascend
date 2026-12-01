@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -51,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ascend.workout.data.local.entity.ExerciseEntity
 import com.ascend.workout.domain.model.Equipment
+import com.ascend.workout.domain.model.ExerciseTrackingType
 import com.ascend.workout.domain.model.MuscleGroup
 import com.ascend.workout.domain.util.WorkoutMath
 import com.ascend.workout.ui.components.AscendCard
@@ -66,26 +68,70 @@ fun ExercisesScreen(viewModel: ProgressAndLibraryViewModel) {
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val muscleFilter by viewModel.muscleFilter.collectAsStateWithLifecycle()
     val equipmentFilter by viewModel.equipmentFilter.collectAsStateWithLifecycle()
-    val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val selectedStats by viewModel.selectedExerciseStats.collectAsStateWithLifecycle()
 
-    var inspectedExercise by remember { mutableStateOf<ExerciseEntity?>(null) }
+    var inspectedExerciseId by remember { mutableStateOf<Long?>(null) }
+    var editingCueTarget by remember { mutableStateOf<ExerciseEntity?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
 
     if (showCreateDialog) {
         CreateCustomExerciseDialog(
             onDismiss = { showCreateDialog = false },
-            onCreate = { name, muscle, equip, instructions, rest ->
-                viewModel.createCustomExercise(name, muscle, equip, instructions, rest)
+            onCreate = { name, muscle, equip, instructions, rest, cueNotes, trackingType ->
+                viewModel.createCustomExercise(
+                    name = name,
+                    muscleGroup = muscle,
+                    equipment = equip,
+                    instructions = instructions,
+                    defaultRestSeconds = rest,
+                    cueNotes = cueNotes,
+                    trackingType = trackingType
+                )
                 showCreateDialog = false
             }
         )
     }
 
+    editingCueTarget?.let { target ->
+        var cueDraft by remember(target.id) { mutableStateOf(target.cueNotes) }
+        AlertDialog(
+            onDismissRequest = { editingCueTarget = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            title = { Text("Cue Notes · ${target.name}") },
+            text = {
+                OutlinedTextField(
+                    value = cueDraft,
+                    onValueChange = { cueDraft = it },
+                    label = { Text("Setup / machine pin / tempo cues") },
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 4
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.updateExerciseCueNotes(target.id, cueDraft)
+                        editingCueTarget = null
+                    }
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingCueTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    val inspectedExercise = inspectedExerciseId?.let { id ->
+        val allExercises by viewModel.allExercises.collectAsStateWithLifecycle()
+        remember(id, allExercises) { allExercises.firstOrNull { it.id == id } }
+    }
+
     inspectedExercise?.let { ex ->
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        val selectedStats by viewModel.selectedExerciseStats.collectAsStateWithLifecycle()
+
         ModalBottomSheet(
             onDismissRequest = {
-                inspectedExercise = null
+                inspectedExerciseId = null
                 viewModel.selectExerciseForStats(null)
             },
             containerColor = MaterialTheme.colorScheme.surfaceContainer
@@ -108,7 +154,7 @@ fun ExercisesScreen(viewModel: ProgressAndLibraryViewModel) {
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            "${ex.muscleGroup.displayName} • ${ex.equipment.displayName} • ${ex.defaultRestSeconds}s default rest",
+                            "${ex.muscleGroup.displayName} • ${ex.equipment.displayName} • ${ex.trackingType.displayName} • ${ex.defaultRestSeconds}s rest",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -116,7 +162,7 @@ fun ExercisesScreen(viewModel: ProgressAndLibraryViewModel) {
                     if (ex.isCustom) {
                         IconButton(onClick = {
                             viewModel.deleteCustomExercise(ex)
-                            inspectedExercise = null
+                            inspectedExerciseId = null
                             viewModel.selectExerciseForStats(null)
                         }) {
                             Icon(
@@ -126,6 +172,32 @@ fun ExercisesScreen(viewModel: ProgressAndLibraryViewModel) {
                             )
                         }
                     }
+                }
+
+                AscendCard(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Personal Cue Notes",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        TextButton(onClick = { editingCueTarget = ex }) {
+                            Text(if (ex.cueNotes.isBlank()) "Add Note" else "Edit")
+                        }
+                    }
+                    Text(
+                        text = ex.cueNotes.ifBlank { "No saved setup cues yet (pin height, grip width, tempo...)." },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (ex.cueNotes.isBlank()) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
+                    )
                 }
 
                 if (ex.instructions.isNotBlank()) {
@@ -174,7 +246,7 @@ fun ExercisesScreen(viewModel: ProgressAndLibraryViewModel) {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item {
+        item(key = "header", contentType = "header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -200,7 +272,7 @@ fun ExercisesScreen(viewModel: ProgressAndLibraryViewModel) {
             }
         }
 
-        item {
+        item(key = "search", contentType = "search") {
             TextField(
                 value = searchQuery,
                 onValueChange = viewModel::setSearchQuery,
@@ -218,7 +290,7 @@ fun ExercisesScreen(viewModel: ProgressAndLibraryViewModel) {
             )
         }
 
-        item {
+        item(key = "muscle_filter", contentType = "muscle_filter") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -235,7 +307,7 @@ fun ExercisesScreen(viewModel: ProgressAndLibraryViewModel) {
             }
         }
 
-        item {
+        item(key = "equipment_filter", contentType = "equipment_filter") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -260,7 +332,7 @@ fun ExercisesScreen(viewModel: ProgressAndLibraryViewModel) {
             AscendCard(
                 modifier = Modifier.clickable {
                     viewModel.selectExerciseForStats(ex.id)
-                    inspectedExercise = ex
+                    inspectedExerciseId = ex.id
                 }
             ) {
                 Row(
@@ -275,13 +347,23 @@ fun ExercisesScreen(viewModel: ProgressAndLibraryViewModel) {
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(Modifier.height(4.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             PillBadge(
                                 text = ex.muscleGroup.displayName,
                                 backgroundColor = MaterialTheme.colorScheme.primaryContainer,
                                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                             PillBadge(text = ex.equipment.displayName)
+                            if (ex.trackingType != ExerciseTrackingType.WEIGHT_REPS) {
+                                PillBadge(
+                                    text = ex.trackingType.displayName,
+                                    backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
                             if (ex.isCustom) {
                                 PillBadge(
                                     text = "Custom",
@@ -306,12 +388,14 @@ fun ExercisesScreen(viewModel: ProgressAndLibraryViewModel) {
 @Composable
 private fun CreateCustomExerciseDialog(
     onDismiss: () -> Unit,
-    onCreate: (String, MuscleGroup, Equipment, String, Int) -> Unit
+    onCreate: (String, MuscleGroup, Equipment, String, Int, String, ExerciseTrackingType) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var muscle by remember { mutableStateOf(MuscleGroup.CHEST) }
     var equipment by remember { mutableStateOf(Equipment.DUMBBELL) }
+    var trackingType by remember { mutableStateOf(ExerciseTrackingType.WEIGHT_REPS) }
     var instructions by remember { mutableStateOf("") }
+    var cueNotes by remember { mutableStateOf("") }
     var restText by remember { mutableStateOf("90") }
 
     AlertDialog(
@@ -319,7 +403,10 @@ private fun CreateCustomExerciseDialog(
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         title = { Text("Create Custom Exercise") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -361,6 +448,23 @@ private fun CreateCustomExerciseDialog(
                         )
                     }
                 }
+                Text(
+                    "Tracking Type",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ExerciseTrackingType.entries.forEach { t ->
+                        FilterChip(
+                            selected = trackingType == t,
+                            onClick = { trackingType = t },
+                            label = { Text(t.displayName) }
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = restText,
                     onValueChange = { restText = it.filter(Char::isDigit) },
@@ -370,10 +474,17 @@ private fun CreateCustomExerciseDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
+                    value = cueNotes,
+                    onValueChange = { cueNotes = it },
+                    label = { Text("Personal Cue Notes (optional)") },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
                     value = instructions,
                     onValueChange = { instructions = it },
                     label = { Text("Form Cues (optional)") },
-                    maxLines = 3,
+                    maxLines = 2,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -387,7 +498,9 @@ private fun CreateCustomExerciseDialog(
                         muscle,
                         equipment,
                         instructions,
-                        restText.toIntOrNull() ?: 90
+                        restText.toIntOrNull() ?: 90,
+                        cueNotes,
+                        trackingType
                     )
                 }
             ) { Text("Create") }

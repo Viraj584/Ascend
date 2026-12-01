@@ -89,4 +89,16 @@ class OverloadAdvisorTest {
         assertEquals(OverloadAction.INCREASE_REPS, suggestion!!.action)
         assertEquals(9, suggestion.suggestedReps)
     }
+
+    @Test
+    fun `deloadMode scales down load and reps for recovery week`() {
+        val sets = listOf(
+            WorkoutSetEntity(sessionId = 1, exerciseId = 1, exerciseOrder = 0, setNumber = 1, weightKg = 100.0, reps = 10, rpe = 8.5f, isCompleted = true)
+        )
+        val suggestion = OverloadAdvisor.suggest(bench, sets, targetRepMin = 8, targetRepMax = 12, unit = WeightUnit.KG, deloadMode = true)
+        assertNotNull(suggestion)
+        assertEquals(OverloadAction.HOLD_CONSOLIDATE, suggestion!!.action)
+        assertEquals(75.0, suggestion.suggestedWeightKg, 0.1)
+        assertEquals(7, suggestion.suggestedReps)
+    }
 }

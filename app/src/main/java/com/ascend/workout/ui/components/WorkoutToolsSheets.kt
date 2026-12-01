@@ -25,6 +25,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,7 +65,7 @@ fun PlateAndWarmupSheetContent(
         )
     }
     var targetWeightText by remember(initialWeightKg, unit) { mutableStateOf(initialDisplay) }
-    var barWeight by remember(unit) { mutableStateOf(PlateCalculator.defaultBarWeight(unit)) }
+    var barWeight by remember(unit) { mutableDoubleStateOf(PlateCalculator.defaultBarWeight(unit)) }
 
     val targetDisplay = targetWeightText.toDoubleOrNull() ?: 0.0
     val breakdown = remember(targetDisplay, barWeight, unit) {

@@ -30,7 +30,9 @@ data class ExportExercise(
     val name: String,
     val muscleGroup: String,
     val equipment: String,
-    val isCustom: Boolean
+    val isCustom: Boolean,
+    val cueNotes: String = "",
+    val trackingType: String = "WEIGHT_REPS"
 )
 
 @Serializable
@@ -73,7 +75,11 @@ data class ExportSet(
     val isCompleted: Boolean,
     val isPr: Boolean,
     val setType: String = "WORKING",
-    val supersetGroup: Int? = null
+    val supersetGroup: Int? = null,
+    val durationSeconds: Int? = null,
+    val distanceMeters: Double? = null,
+    val isRepPr: Boolean = false,
+    val isVolumePr: Boolean = false
 )
 
 @Serializable
@@ -115,7 +121,9 @@ object DataExportCodec {
                     name = it.name,
                     muscleGroup = it.muscleGroup.name,
                     equipment = it.equipment.name,
-                    isCustom = it.isCustom
+                    isCustom = it.isCustom,
+                    cueNotes = it.cueNotes,
+                    trackingType = it.trackingType.name
                 )
             },
             routines = routines.map { rw ->
@@ -156,7 +164,11 @@ object DataExportCodec {
                                 isCompleted = it.set.isCompleted,
                                 isPr = it.set.isPr,
                                 setType = it.set.setType.name,
-                                supersetGroup = it.set.supersetGroup
+                                supersetGroup = it.set.supersetGroup,
+                                durationSeconds = it.set.durationSeconds,
+                                distanceMeters = it.set.distanceMeters,
+                                isRepPr = it.set.isRepPr,
+                                isVolumePr = it.set.isVolumePr
                             )
                         }
                 )
@@ -224,7 +236,9 @@ object DataExportCodec {
                             weightKg = set.weightKg.coerceAtLeast(0.0),
                             reps = set.reps.coerceAtLeast(0),
                             rpe = set.rpe?.coerceIn(5.0f, 10.0f),
-                            supersetGroup = set.supersetGroup?.takeIf { it in 1..6 }
+                            supersetGroup = set.supersetGroup?.takeIf { it in 1..6 },
+                            durationSeconds = set.durationSeconds?.takeIf { it >= 0 },
+                            distanceMeters = set.distanceMeters?.takeIf { it >= 0.0 }
                         )
                     }
                 )

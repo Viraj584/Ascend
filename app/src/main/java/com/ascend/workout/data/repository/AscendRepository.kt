@@ -14,6 +14,7 @@ import com.ascend.workout.data.local.entity.WorkoutSetEntity
 import com.ascend.workout.domain.ai.ParsedRoutineDraft
 import com.ascend.workout.domain.export.AscendBackupSnapshot
 import com.ascend.workout.domain.model.Equipment
+import com.ascend.workout.domain.model.ExerciseTrackingType
 import com.ascend.workout.domain.model.MuscleGroup
 import com.ascend.workout.domain.model.RoutineSource
 import com.ascend.workout.domain.model.SetType
@@ -104,7 +105,9 @@ class AscendRepository(private val db: AscendDatabase) {
         muscleGroup: MuscleGroup,
         equipment: Equipment,
         instructions: String,
-        defaultRestSeconds: Int
+        defaultRestSeconds: Int,
+        cueNotes: String = "",
+        trackingType: ExerciseTrackingType = ExerciseTrackingType.WEIGHT_REPS
     ): Long {
         return exerciseDao.insert(
             ExerciseEntity(
@@ -113,9 +116,16 @@ class AscendRepository(private val db: AscendDatabase) {
                 equipment = equipment,
                 instructions = instructions.trim(),
                 isCustom = true,
-                defaultRestSeconds = defaultRestSeconds.coerceIn(15, 600)
+                defaultRestSeconds = defaultRestSeconds.coerceIn(15, 600),
+                cueNotes = cueNotes.trim(),
+                trackingType = trackingType
             )
         )
+    }
+
+    suspend fun updateExerciseCueNotes(exerciseId: Long, cueNotes: String) = db.withTransaction {
+        val existing = exerciseDao.getById(exerciseId) ?: return@withTransaction
+        exerciseDao.update(existing.copy(cueNotes = cueNotes.trim()))
     }
 
     suspend fun deleteExercise(exercise: ExerciseEntity) {
@@ -222,7 +232,8 @@ class AscendRepository(private val db: AscendDatabase) {
                         equipment = exDraft.equipment,
                         instructions = exDraft.notes.trim(),
                         isCustom = true,
-                        defaultRestSeconds = exDraft.restSeconds
+                        defaultRestSeconds = exDraft.restSeconds,
+                        trackingType = exDraft.trackingType
                     )
                     val newId = exerciseDao.insert(created)
                     existingByName[lookupKey] = created.copy(id = newId)
@@ -287,16 +298,13 @@ class AscendRepository(private val db: AscendDatabase) {
             for (setIdx in 1..targetCount) {
                 val prevMatch = prevSets.getOrNull(setIdx - 1) ?: prevSets.lastOrNull()
                 setsToInsert.add(
-                    WorkoutSetEntity(
+                    buildInitialSetForExercise(
                         sessionId = sessionId,
-                        exerciseId = item.exercise.id,
+                        exercise = item.exercise,
                         exerciseOrder = orderIdx,
                         setNumber = setIdx,
-                        weightKg = prevMatch?.weightKg ?: 0.0,
-                        reps = prevMatch?.reps ?: item.routineExercise.targetRepMin,
-                        isWarmup = false,
-                        isCompleted = false,
-                        setType = SetType.WORKING,
+                        prevMatch = prevMatch,
+                        defaultReps = item.routineExercise.targetRepMin,
                         supersetGroup = item.routineExercise.supersetGroup
                     )
                 )
@@ -319,9 +327,20 @@ class AscendRepository(private val db: AscendDatabase) {
 
     suspend fun addExerciseToActiveSession(sessionId: Long, exerciseId: Long) = db.withTransaction {
         val nextOrder = workoutDao.getMaxExerciseOrder(sessionId) + 1
+        val exercise = exerciseDao.getById(exerciseId)
         val prevSets = getLastSessionSetsForExercise(exerciseId, excludeSessionId = sessionId)
         val firstPrev = prevSets.firstOrNull()
-        workoutDao.insertSet(
+        val set = if (exercise != null) {
+            buildInitialSetForExercise(
+                sessionId = sessionId,
+                exercise = exercise,
+                exerciseOrder = nextOrder,
+                setNumber = 1,
+                prevMatch = firstPrev,
+                defaultReps = 8,
+                supersetGroup = null
+            )
+        } else {
             WorkoutSetEntity(
                 sessionId = sessionId,
                 exerciseId = exerciseId,
@@ -330,6 +349,182 @@ class AscendRepository(private val db: AscendDatabase) {
                 weightKg = firstPrev?.weightKg ?: 0.0,
                 reps = firstPrev?.reps ?: 8
             )
+        }
+        workoutDao.insertSet(set)
+    }
+
+    suspend fun swapExerciseInSession(
+        sessionId: Long,
+        oldExerciseId: Long,
+        exerciseOrder: Int,
+        newExerciseId: Long
+    ) = db.withTransaction {
+        if (oldExerciseId == newExerciseId) return@withTransaction
+        val targetSets = workoutDao.getSetsForSession(sessionId)
+            .filter { it.exerciseId == oldExerciseId && it.exerciseOrder == exerciseOrder }
+            .sortedBy { it.setNumber }
+        if (targetSets.isEmpty()) return@withTransaction
+
+        val newExercise = exerciseDao.getById(newExerciseId) ?: return@withTransaction
+        val prevSets = getLastSessionSetsForExercise(newExerciseId, excludeSessionId = sessionId)
+        val hadCompletedOld = targetSets.any { it.isCompleted || it.hasAnyPr }
+
+        targetSets.forEachIndexed { idx, oldSet ->
+            val prevMatch = prevSets.getOrNull(idx) ?: prevSets.lastOrNull()
+            val updated = when (newExercise.trackingType) {
+                ExerciseTrackingType.TIMED -> oldSet.copy(
+                    exerciseId = newExerciseId,
+                    weightKg = prevMatch?.weightKg ?: 0.0,
+                    reps = 0,
+                    durationSeconds = prevMatch?.durationSeconds ?: 45,
+                    distanceMeters = null,
+                    isCompleted = false,
+                    completedAt = null,
+                    isPr = false,
+                    isRepPr = false,
+                    isVolumePr = false
+                )
+                ExerciseTrackingType.CARDIO -> oldSet.copy(
+                    exerciseId = newExerciseId,
+                    weightKg = 0.0,
+                    reps = 0,
+                    durationSeconds = prevMatch?.durationSeconds ?: 900,
+                    distanceMeters = prevMatch?.distanceMeters ?: 2000.0,
+                    isCompleted = false,
+                    completedAt = null,
+                    isPr = false,
+                    isRepPr = false,
+                    isVolumePr = false
+                )
+                ExerciseTrackingType.WEIGHT_REPS -> oldSet.copy(
+                    exerciseId = newExerciseId,
+                    weightKg = prevMatch?.weightKg ?: 0.0,
+                    reps = prevMatch?.reps ?: oldSet.reps.takeIf { it > 0 } ?: 8,
+                    durationSeconds = null,
+                    distanceMeters = null,
+                    isCompleted = false,
+                    completedAt = null,
+                    isPr = false,
+                    isRepPr = false,
+                    isVolumePr = false
+                )
+            }
+            workoutDao.updateSet(updated)
+        }
+
+        if (hadCompletedOld) {
+            recalculatePrFlagsForExerciseLocked(oldExerciseId)
+        }
+    }
+
+    suspend fun moveExerciseInSession(
+        sessionId: Long,
+        fromOrder: Int,
+        toOrder: Int
+    ) = db.withTransaction {
+        if (fromOrder == toOrder) return@withTransaction
+        val allSets = workoutDao.getSetsForSession(sessionId)
+        val distinctOrders = allSets.map { it.exerciseOrder }.distinct().sorted()
+        val fromIdx = distinctOrders.indexOf(fromOrder)
+        val toIdx = distinctOrders.indexOf(toOrder)
+        if (fromIdx == -1 || toIdx == -1) return@withTransaction
+
+        val reordered = distinctOrders.toMutableList().apply {
+            val moved = removeAt(fromIdx)
+            add(toIdx, moved)
+        }
+        val orderMap = reordered.withIndex().associate { (newIdx, oldOrder) -> oldOrder to newIdx }
+        allSets.forEach { set ->
+            val newOrder = orderMap[set.exerciseOrder] ?: set.exerciseOrder
+            if (newOrder != set.exerciseOrder) {
+                workoutDao.updateSet(set.copy(exerciseOrder = newOrder))
+            }
+        }
+    }
+
+    suspend fun syncSessionStructureToRoutine(sessionId: Long, routineId: Long) = db.withTransaction {
+        val routineWithExercises = routineDao.getRoutineWithExercises(routineId) ?: return@withTransaction
+        val sessionWithSets = workoutDao.getSessionWithSets(sessionId) ?: return@withTransaction
+
+        val existingByExercise = routineWithExercises.exercises.associateBy { it.exercise.id }
+        val grouped = sessionWithSets.sets
+            .groupBy { it.set.exerciseOrder to it.exercise }
+            .entries
+            .sortedBy { it.key.first }
+
+        val updatedItems = grouped.mapIndexed { newIdx, (_, sets) ->
+            val exercise = sets.first().exercise
+            val existingMeta = existingByExercise[exercise.id]?.routineExercise
+            val workingSetsCount = sets.count { !it.set.isWarmup && it.set.setType != SetType.WARMUP }
+                .coerceAtLeast(1)
+            val supersetGroup = sets.firstOrNull()?.set?.supersetGroup
+            RoutineExerciseEntity(
+                routineId = routineId,
+                exerciseId = exercise.id,
+                orderIndex = newIdx,
+                targetSets = workingSetsCount.coerceIn(1, 20),
+                targetRepMin = existingMeta?.targetRepMin ?: 8,
+                targetRepMax = existingMeta?.targetRepMax ?: 12,
+                restSeconds = existingMeta?.restSeconds ?: exercise.defaultRestSeconds.coerceIn(15, 600),
+                notes = existingMeta?.notes.orEmpty(),
+                supersetGroup = supersetGroup
+            )
+        }
+
+        routineDao.updateRoutine(routineWithExercises.routine.copy(updatedAt = System.currentTimeMillis()))
+        routineDao.deleteRoutineExercises(routineId)
+        if (updatedItems.isNotEmpty()) {
+            routineDao.insertRoutineExercises(updatedItems)
+        }
+    }
+
+    private fun buildInitialSetForExercise(
+        sessionId: Long,
+        exercise: ExerciseEntity,
+        exerciseOrder: Int,
+        setNumber: Int,
+        prevMatch: WorkoutSetEntity?,
+        defaultReps: Int,
+        supersetGroup: Int?
+    ): WorkoutSetEntity = when (exercise.trackingType) {
+        ExerciseTrackingType.TIMED -> WorkoutSetEntity(
+            sessionId = sessionId,
+            exerciseId = exercise.id,
+            exerciseOrder = exerciseOrder,
+            setNumber = setNumber,
+            weightKg = prevMatch?.weightKg ?: 0.0,
+            reps = 0,
+            durationSeconds = prevMatch?.durationSeconds ?: 45,
+            isWarmup = false,
+            isCompleted = false,
+            setType = SetType.WORKING,
+            supersetGroup = supersetGroup
+        )
+        ExerciseTrackingType.CARDIO -> WorkoutSetEntity(
+            sessionId = sessionId,
+            exerciseId = exercise.id,
+            exerciseOrder = exerciseOrder,
+            setNumber = setNumber,
+            weightKg = 0.0,
+            reps = 0,
+            durationSeconds = prevMatch?.durationSeconds ?: 900,
+            distanceMeters = prevMatch?.distanceMeters ?: 2000.0,
+            isWarmup = false,
+            isCompleted = false,
+            setType = SetType.WORKING,
+            supersetGroup = supersetGroup
+        )
+        ExerciseTrackingType.WEIGHT_REPS -> WorkoutSetEntity(
+            sessionId = sessionId,
+            exerciseId = exercise.id,
+            exerciseOrder = exerciseOrder,
+            setNumber = setNumber,
+            weightKg = prevMatch?.weightKg ?: 0.0,
+            reps = prevMatch?.reps ?: defaultReps,
+            isWarmup = false,
+            isCompleted = false,
+            setType = SetType.WORKING,
+            supersetGroup = supersetGroup
         )
     }
 
@@ -358,7 +553,9 @@ class AscendRepository(private val db: AscendDatabase) {
                 reps = templateSet?.reps ?: 8,
                 isWarmup = setType == SetType.WARMUP,
                 setType = setType,
-                supersetGroup = templateSet?.supersetGroup
+                supersetGroup = templateSet?.supersetGroup,
+                durationSeconds = templateSet?.durationSeconds,
+                distanceMeters = templateSet?.distanceMeters
             )
         )
     }
@@ -449,59 +646,62 @@ class AscendRepository(private val db: AscendDatabase) {
         weightKg: Double,
         reps: Int,
         rpe: Float?,
-        setType: SetType
+        setType: SetType,
+        durationSeconds: Int? = set.durationSeconds,
+        distanceMeters: Double? = set.distanceMeters
     ) = db.withTransaction {
         val updated = set.copy(
             weightKg = weightKg.coerceAtLeast(0.0),
             reps = reps.coerceAtLeast(0),
             rpe = rpe?.coerceIn(5.0f, 10.0f),
             isWarmup = setType == SetType.WARMUP,
-            setType = setType
+            setType = setType,
+            durationSeconds = durationSeconds?.coerceAtLeast(0),
+            distanceMeters = distanceMeters?.coerceAtLeast(0.0)
         )
         workoutDao.updateSet(updated)
-        if (updated.isCompleted || set.isPr) {
+        if (updated.isCompleted || set.hasAnyPr) {
             recalculatePrFlagsForExerciseLocked(updated.exerciseId)
         }
     }
 
     suspend fun toggleSetCompleted(set: WorkoutSetEntity): Boolean = db.withTransaction {
         val nowCompleted = !set.isCompleted
-        val isWarmup = set.isWarmup || set.setType == SetType.WARMUP
         val exercise = exerciseDao.getById(set.exerciseId)
         val latestBodyWeightKg = bodyMetricDao.getLatestWeightKg()
-        val effectiveLoad = if (exercise != null) {
-            WorkoutMath.effectiveLoadKg(set.weightKg, exercise.equipment, latestBodyWeightKg)
-        } else {
-            set.weightKg
-        }
+        val candidate = set.copy(
+            isCompleted = nowCompleted,
+            completedAt = if (nowCompleted) System.currentTimeMillis() else null
+        )
 
-        val isPr = if (nowCompleted && !isWarmup && effectiveLoad > 0.0 && set.reps > 0) {
+        val prResult = if (nowCompleted && exercise != null) {
             val historical = workoutDao.getPreviousWorkingSetsForExercise(
                 exerciseId = set.exerciseId,
                 excludeSessionId = set.sessionId
             )
-            val bestHistorical1Rm = historical.maxOfOrNull { prev ->
-                val load = if (exercise != null) {
-                    WorkoutMath.effectiveLoadKg(prev.weightKg, exercise.equipment, latestBodyWeightKg)
-                } else {
-                    prev.weightKg
-                }
-                WorkoutMath.estimatedOneRepMaxKg(load, prev.reps, prev.rpe)
-            } ?: 0.0
-            val current1Rm = WorkoutMath.estimatedOneRepMaxKg(effectiveLoad, set.reps, set.rpe)
-            historical.isNotEmpty() && current1Rm > bestHistorical1Rm + 0.01
+            PrRecalculator.evaluateAgainstHistory(
+                candidate = candidate,
+                priorWorkingSets = historical,
+                equipment = exercise.equipment,
+                latestBodyWeightKg = latestBodyWeightKg,
+                trackingType = exercise.trackingType
+            )
         } else {
-            false
+            com.ascend.workout.domain.util.PrEvaluationResult(
+                is1RmOrPeakPr = false,
+                isRepPr = false,
+                isVolumePr = false
+            )
         }
 
         workoutDao.updateSet(
-            set.copy(
-                isCompleted = nowCompleted,
-                completedAt = if (nowCompleted) System.currentTimeMillis() else null,
-                isPr = isPr
+            candidate.copy(
+                isPr = prResult.is1RmOrPeakPr,
+                isRepPr = prResult.isRepPr,
+                isVolumePr = prResult.isVolumePr
             )
         )
-        if (!nowCompleted && set.isPr) {
+        if (!nowCompleted && set.hasAnyPr) {
             recalculatePrFlagsForExerciseLocked(set.exerciseId)
         }
         nowCompleted
@@ -510,7 +710,7 @@ class AscendRepository(private val db: AscendDatabase) {
     suspend fun deleteSet(setId: Long) = db.withTransaction {
         val existing = workoutDao.getSetById(setId) ?: return@withTransaction
         workoutDao.deleteSetById(setId)
-        if (existing.isPr || existing.isCompleted) {
+        if (existing.hasAnyPr || existing.isCompleted) {
             recalculatePrFlagsForExerciseLocked(existing.exerciseId)
         }
     }
@@ -568,7 +768,8 @@ class AscendRepository(private val db: AscendDatabase) {
         val updates = PrRecalculator.computeUpdatedPrSets(
             chronologicalSets = orderedSets,
             equipment = exercise.equipment,
-            latestBodyWeightKg = latestBodyWeightKg
+            latestBodyWeightKg = latestBodyWeightKg,
+            trackingType = exercise.trackingType
         )
         updates.forEach { workoutDao.updateSet(it) }
     }
@@ -642,7 +843,9 @@ class AscendRepository(private val db: AscendDatabase) {
                     name = ex.name.trim(),
                     muscleGroup = MuscleGroup.fromFlexible(ex.muscleGroup),
                     equipment = Equipment.fromFlexible(ex.equipment),
-                    isCustom = ex.isCustom
+                    isCustom = ex.isCustom,
+                    cueNotes = ex.cueNotes.trim(),
+                    trackingType = ExerciseTrackingType.fromRaw(ex.trackingType)
                 )
                 val newId = exerciseDao.insert(entity)
                 exercisesByKey[key] = entity.copy(id = newId)
@@ -775,7 +978,11 @@ class AscendRepository(private val db: AscendDatabase) {
                     completedAt = if (st.isCompleted) (s.finishedAt ?: s.startedAt) else null,
                     isPr = st.isPr,
                     setType = if (isWarmup) SetType.WARMUP else parsedType,
-                    supersetGroup = st.supersetGroup
+                    supersetGroup = st.supersetGroup,
+                    durationSeconds = st.durationSeconds,
+                    distanceMeters = st.distanceMeters,
+                    isRepPr = st.isRepPr,
+                    isVolumePr = st.isVolumePr
                 )
             }
             if (sets.isNotEmpty()) {

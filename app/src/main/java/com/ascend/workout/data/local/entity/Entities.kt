@@ -8,6 +8,7 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Relation
 import com.ascend.workout.domain.model.Equipment
+import com.ascend.workout.domain.model.ExerciseTrackingType
 import com.ascend.workout.domain.model.MuscleGroup
 import com.ascend.workout.domain.model.RoutineSource
 import com.ascend.workout.domain.model.SetType
@@ -23,7 +24,11 @@ data class ExerciseEntity(
     val equipment: Equipment,
     val instructions: String = "",
     val isCustom: Boolean = false,
-    val defaultRestSeconds: Int = 90
+    val defaultRestSeconds: Int = 90,
+    @ColumnInfo(defaultValue = "")
+    val cueNotes: String = "",
+    @ColumnInfo(defaultValue = "WEIGHT_REPS")
+    val trackingType: ExerciseTrackingType = ExerciseTrackingType.WEIGHT_REPS
 )
 
 @Entity(tableName = "routine_templates")
@@ -134,8 +139,17 @@ data class WorkoutSetEntity(
     val isPr: Boolean = false,
     @ColumnInfo(defaultValue = "WORKING")
     val setType: SetType = SetType.WORKING,
-    val supersetGroup: Int? = null
-)
+    val supersetGroup: Int? = null,
+    val durationSeconds: Int? = null,
+    val distanceMeters: Double? = null,
+    @ColumnInfo(defaultValue = "0")
+    val isRepPr: Boolean = false,
+    @ColumnInfo(defaultValue = "0")
+    val isVolumePr: Boolean = false
+) {
+    val hasAnyPr: Boolean
+        get() = isPr || isRepPr || isVolumePr
+}
 
 data class WorkoutSetWithExercise(
     @Embedded val set: WorkoutSetEntity,

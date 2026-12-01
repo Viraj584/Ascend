@@ -55,9 +55,9 @@ fun AscendCard(
 @Composable
 fun PillBadge(
     text: String,
+    modifier: Modifier = Modifier,
     backgroundColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    modifier: Modifier = Modifier
+    contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant
 ) {
     Surface(
         modifier = modifier,
@@ -78,8 +78,8 @@ fun PillBadge(
 fun StatTile(
     label: String,
     value: String,
-    accentColor: Color = MaterialTheme.colorScheme.primary,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    accentColor: Color = MaterialTheme.colorScheme.primary
 ) {
     AscendCard(modifier = modifier) {
         Text(
@@ -105,9 +105,9 @@ data class ChartPoint(
 @Composable
 fun TrendLineChart(
     points: List<ChartPoint>,
+    modifier: Modifier = Modifier,
     lineColor: Color = MaterialTheme.colorScheme.primary,
-    unitSuffix: String = "",
-    modifier: Modifier = Modifier
+    unitSuffix: String = ""
 ) {
     val plotSurface = MaterialTheme.colorScheme.surfaceContainerHigh
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)

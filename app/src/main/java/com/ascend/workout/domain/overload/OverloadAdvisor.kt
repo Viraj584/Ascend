@@ -3,6 +3,7 @@ package com.ascend.workout.domain.overload
 import com.ascend.workout.data.local.entity.ExerciseEntity
 import com.ascend.workout.data.local.entity.WorkoutSetEntity
 import com.ascend.workout.domain.model.Equipment
+import com.ascend.workout.domain.model.ExerciseTrackingType
 import com.ascend.workout.domain.model.SetType
 import com.ascend.workout.domain.model.WeightUnit
 import com.ascend.workout.domain.util.WorkoutMath
@@ -30,8 +31,11 @@ object OverloadAdvisor {
         previousWorkingSets: List<WorkoutSetEntity>,
         targetRepMin: Int = 8,
         targetRepMax: Int = 12,
-        unit: WeightUnit = WeightUnit.KG
+        unit: WeightUnit = WeightUnit.KG,
+        deloadMode: Boolean = false
     ): OverloadSuggestion? {
+        if (exercise.trackingType != ExerciseTrackingType.WEIGHT_REPS) return null
+
         val workingSets = previousWorkingSets.filter {
             !it.isWarmup && it.setType != SetType.WARMUP && it.isCompleted && it.reps > 0
         }
@@ -45,6 +49,29 @@ object OverloadAdvisor {
         val topSet = primarySets.maxWithOrNull(
             compareBy<WorkoutSetEntity> { it.weightKg }.thenBy { it.reps }
         ) ?: return null
+
+        if (deloadMode) {
+            val stepDisplay = incrementStepDisplay(exercise.equipment, unit)
+            val deloadKg = if (topSet.weightKg > 0.0 && exercise.equipment != Equipment.BODYWEIGHT) {
+                val targetDisplay = roundToStep(WorkoutMath.toDisplayWeight(topSet.weightKg * 0.75, unit), stepDisplay)
+                WorkoutMath.toCanonicalKg(targetDisplay.coerceAtLeast(stepDisplay), unit)
+            } else {
+                topSet.weightKg
+            }
+            val deloadReps = (topSet.reps * 0.7).roundToInt().coerceAtLeast(1)
+            val summary = if (deloadKg > 0.0) {
+                "Deload week: ~75% load (${WorkoutMath.formatWeight(deloadKg, unit)} × $deloadReps) for recovery"
+            } else {
+                "Deload week: stop well short of failure (~$deloadReps reps)"
+            }
+            return OverloadSuggestion(
+                exerciseId = exercise.id,
+                suggestedWeightKg = deloadKg,
+                suggestedReps = deloadReps,
+                action = OverloadAction.HOLD_CONSOLIDATE,
+                rationale = summary
+            )
+        }
 
         val minRepsAtTopWeight = primarySets
             .filter { kotlin.math.abs(it.weightKg - topSet.weightKg) <= 0.5 }

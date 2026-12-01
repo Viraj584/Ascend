@@ -34,6 +34,8 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -87,6 +89,9 @@ private const val ROUTE_AI_WIZARD = "ai_wizard"
 private const val ROUTE_ONBOARDING = "onboarding_setup"
 private const val ROUTE_PROFILE_EDIT = "profile_edit"
 
+private const val STATE_PENDING_ACTION = "pending_launch_action"
+private const val STATE_PENDING_ROUTINE = "pending_launch_routine"
+
 private data class PendingLaunchCommand(
     val id: Long,
     val action: String?,
@@ -101,7 +106,20 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         appContainer = (application as AscendApplication).container
-        dispatchIntentCommand(intent)
+        if (appContainer.preferences.settings.value.appLockEnabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        if (savedInstanceState == null) {
+            dispatchIntentCommand(intent)
+        } else {
+            savedInstanceState.getString(STATE_PENDING_ACTION)?.let { action ->
+                _launchCommand.value = PendingLaunchCommand(
+                    id = System.nanoTime(),
+                    action = action,
+                    routineId = savedInstanceState.getLong(STATE_PENDING_ROUTINE).takeIf { it > 0 }
+                )
+            }
+        }
         setContent {
             val settings by appContainer.preferences.settings.collectAsStateWithLifecycle()
             val isLocked by appContainer.appLockManager.isLocked.collectAsStateWithLifecycle()
@@ -148,23 +166,39 @@ class MainActivity : FragmentActivity() {
                 dynamicColor = settings.dynamicColorEnabled
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    AscendRootApp(
-                        container = appContainer,
-                        isLocked = isLocked,
-                        launchCommand = launchCommand,
-                        onLaunchCommandHandled = { _launchCommand.value = null }
-                    )
+                    val savedContent = rememberSaveableStateHolder()
+                    if (!isLocked) {
+                        savedContent.SaveableStateProvider("unlocked") {
+                            AscendRootApp(
+                                container = appContainer,
+                                launchCommand = launchCommand,
+                                onLaunchCommandHandled = { _launchCommand.value = null }
+                            )
+                        }
+                    }
                     if (isLocked) {
                         AppLockScreen(
                             appLockManager = appContainer.appLockManager,
                             biometricEnabled = settings.biometricLockEnabled,
                             pinCooldownSeconds = appContainer.preferences::pinCooldownSeconds,
                             verifyPin = appContainer.preferences::verifyBackupPin,
-                            onUnlocked = appContainer.appLockManager::unlock
+                            onUnlocked = {
+                                if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                                    appContainer.appLockManager.unlock()
+                                }
+                            }
                         )
                     }
                 }
             }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        _launchCommand.value?.let { pending ->
+            outState.putString(STATE_PENDING_ACTION, pending.action)
+            pending.routineId?.let { outState.putLong(STATE_PENDING_ROUTINE, it) }
         }
     }
 
@@ -176,12 +210,14 @@ class MainActivity : FragmentActivity() {
 
     private fun dispatchIntentCommand(intent: Intent?) {
         if (intent == null) return
-        val action = intent.getStringExtra(AscendWidgetIntents.EXTRA_ACTION)
+        val fromShortcut = intent.component?.className == AscendWidgetIntents.SHORTCUT_ACTIVITY
+        val action = if (fromShortcut) intent.getStringExtra(AscendWidgetIntents.EXTRA_ACTION) else null
         val isHealthRationale = intent.action == "androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" ||
             intent.action == "android.intent.action.VIEW_PERMISSION_USAGE"
         if (action == null && !isHealthRationale) return
-        val routineId = intent.getLongExtra(AscendWidgetIntents.EXTRA_ROUTINE_ID, -1L)
-            .takeIf { it > 0L }
+        val routineId = if (action == AscendWidgetIntents.ACTION_START_ROUTINE) {
+            intent.getLongExtra(AscendWidgetIntents.EXTRA_ROUTINE_ID, -1L).takeIf { it > 0L }
+        } else null
         _launchCommand.value = PendingLaunchCommand(
             id = System.nanoTime(),
             action = if (isHealthRationale) "health_rationale" else action,
@@ -201,7 +237,6 @@ class MainActivity : FragmentActivity() {
 @Composable
 private fun AscendRootApp(
     container: AppContainer,
-    isLocked: Boolean,
     launchCommand: PendingLaunchCommand?,
     onLaunchCommandHandled: () -> Unit
 ) {
@@ -231,10 +266,9 @@ private fun AscendRootApp(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    var showSettings by remember { mutableStateOf(false) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(launchCommand?.id, hasCompletedOnboarding, isLocked) {
-        if (isLocked) return@LaunchedEffect
+    LaunchedEffect(launchCommand?.id, hasCompletedOnboarding) {
         val cmd = launchCommand ?: return@LaunchedEffect
         if (cmd.action == "health_rationale") {
             showSettings = true

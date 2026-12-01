@@ -54,6 +54,44 @@ class AscendMigrationTest {
         migratedDb.close()
     }
 
+    @Test
+    @Throws(IOException::class)
+    fun migrate2To3_addsCueNotesTrackingTypeTimedSetsAndMultiPrs() {
+        helper.createDatabase(TEST_DB, 2).apply {
+            execSQL("INSERT INTO exercises (id, name, muscleGroup, equipment, instructions, isCustom, defaultRestSeconds) VALUES (1, 'Bench Press', 'CHEST', 'BARBELL', '', 0, 120)")
+            execSQL("INSERT INTO exercises (id, name, muscleGroup, equipment, instructions, isCustom, defaultRestSeconds) VALUES (2, 'Plank', 'CORE', 'BODYWEIGHT', '', 0, 60)")
+            execSQL("INSERT INTO exercises (id, name, muscleGroup, equipment, instructions, isCustom, defaultRestSeconds) VALUES (3, 'Rowing', 'CARDIO', 'OTHER', '', 1, 60)")
+            execSQL("INSERT INTO workout_sessions (id, routineId, name, startedAt, finishedAt, notes, totalVolumeKg) VALUES (1, NULL, 'Quick', 1000, 2000, '', 400.0)")
+            execSQL("INSERT INTO workout_sets (id, sessionId, exerciseId, exerciseOrder, setNumber, weightKg, reps, rpe, isWarmup, isCompleted, completedAt, isPr, setType, supersetGroup) VALUES (1, 1, 1, 0, 1, 80.0, 5, 8.0, 0, 1, 1500, 1, 'WORKING', NULL)")
+            close()
+        }
+
+        val migratedDb = helper.runMigrationsAndValidate(
+            TEST_DB,
+            3,
+            true,
+            AscendDatabase.MIGRATION_2_3
+        )
+
+        migratedDb.query("SELECT id, cueNotes, trackingType FROM exercises ORDER BY id ASC").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("", cursor.getString(1))
+            assertEquals("WEIGHT_REPS", cursor.getString(2))
+            assertTrue(cursor.moveToNext())
+            assertEquals("TIMED", cursor.getString(2))
+            assertTrue(cursor.moveToNext())
+            assertEquals("CARDIO", cursor.getString(2))
+        }
+        migratedDb.query("SELECT durationSeconds, distanceMeters, isRepPr, isVolumePr FROM workout_sets WHERE id = 1").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertTrue(cursor.isNull(0))
+            assertTrue(cursor.isNull(1))
+            assertEquals(0, cursor.getInt(2))
+            assertEquals(0, cursor.getInt(3))
+        }
+        migratedDb.close()
+    }
+
     companion object {
         private const val TEST_DB = "ascend_migration_test.db"
     }

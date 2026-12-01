@@ -2,6 +2,7 @@ package com.ascend.workout
 
 import com.ascend.workout.data.local.entity.WorkoutSetEntity
 import com.ascend.workout.domain.model.Equipment
+import com.ascend.workout.domain.model.ExerciseTrackingType
 import com.ascend.workout.domain.model.SetType
 import com.ascend.workout.domain.util.PrRecalculator
 import org.junit.Assert.assertEquals
@@ -52,5 +53,42 @@ class PrRecalculatorTest {
 
         assertFalse(updates.containsKey(10L))
         assertEquals(true, updates[12L]?.isPr)
+    }
+
+    @Test
+    fun `detects separate Rep PR and Volume PR independently of 1RM PR`() {
+        // Session 1: 120kg x 1 (1RM = 120, Vol = 120) and 80kg x 8 (1RM = 101.33, Vol = 640)
+        // Session 2: 80kg x 10 (1RM = 106.67 < 120 -> NOT 1RM PR, IS Rep PR (10 > 8 at >=80kg), IS Volume PR (800 > 640))
+        val s1Heavy = WorkoutSetEntity(id = 1, sessionId = 1, exerciseId = 1, exerciseOrder = 0, setNumber = 1, weightKg = 120.0, reps = 1, isCompleted = true)
+        val s1Backoff = WorkoutSetEntity(id = 2, sessionId = 1, exerciseId = 1, exerciseOrder = 0, setNumber = 2, weightKg = 80.0, reps = 8, isCompleted = true)
+        val s2Hypertrophy = WorkoutSetEntity(id = 3, sessionId = 2, exerciseId = 1, exerciseOrder = 0, setNumber = 1, weightKg = 80.0, reps = 10, isCompleted = true)
+
+        val updates = PrRecalculator.computeUpdatedPrSets(
+            chronologicalSets = listOf(s1Heavy, s1Backoff, s2Hypertrophy),
+            equipment = Equipment.BARBELL,
+            latestBodyWeightKg = null
+        ).associateBy { it.id }
+
+        val updated = updates[3L]
+        assertTrue(updated != null)
+        assertFalse(updated!!.isPr)
+        assertTrue(updated.isRepPr)
+        assertTrue(updated.isVolumePr)
+    }
+
+    @Test
+    fun `detects timed hold PR when duration exceeds prior best`() {
+        val s1 = WorkoutSetEntity(id = 21, sessionId = 1, exerciseId = 3, exerciseOrder = 0, setNumber = 1, weightKg = 0.0, reps = 0, durationSeconds = 45, isCompleted = true)
+        val s2 = WorkoutSetEntity(id = 22, sessionId = 2, exerciseId = 3, exerciseOrder = 0, setNumber = 1, weightKg = 0.0, reps = 0, durationSeconds = 60, isCompleted = true)
+
+        val updates = PrRecalculator.computeUpdatedPrSets(
+            chronologicalSets = listOf(s1, s2),
+            equipment = Equipment.BODYWEIGHT,
+            latestBodyWeightKg = 80.0,
+            trackingType = ExerciseTrackingType.TIMED
+        ).associateBy { it.id }
+
+        assertTrue(updates[22L]?.isPr == true)
+        assertFalse(updates[22L]?.isRepPr == true)
     }
 }

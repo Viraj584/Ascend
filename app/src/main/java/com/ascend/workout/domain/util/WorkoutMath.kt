@@ -10,6 +10,7 @@ import kotlin.math.roundToInt
 object WorkoutMath {
     private const val LBS_PER_KG = 2.20462262185
     private const val CM_PER_INCH = 2.54
+    private const val METERS_PER_MILE = 1609.344
     private const val MAX_EPLEY_REPS = 15
 
     fun kgToLbs(kg: Double): Double = kg * LBS_PER_KG
@@ -96,6 +97,33 @@ object WorkoutMath {
         val effectiveReps = (reps + rir).coerceAtMost(MAX_EPLEY_REPS.toDouble())
         return weightKg * (1.0 + effectiveReps / 30.0)
     }
+
+    fun distanceUnitLabel(unit: WeightUnit): String = when (unit) {
+        WeightUnit.KG -> "km"
+        WeightUnit.LBS -> "mi"
+    }
+
+    fun toDisplayDistance(meters: Double, unit: WeightUnit): Double = when (unit) {
+        WeightUnit.KG -> meters.coerceAtLeast(0.0) / 1000.0
+        WeightUnit.LBS -> meters.coerceAtLeast(0.0) / METERS_PER_MILE
+    }
+
+    fun toCanonicalMeters(displayValue: Double, unit: WeightUnit): Double = when (unit) {
+        WeightUnit.KG -> displayValue.coerceAtLeast(0.0) * 1000.0
+        WeightUnit.LBS -> displayValue.coerceAtLeast(0.0) * METERS_PER_MILE
+    }
+
+    fun formatDistanceNumber(meters: Double, unit: WeightUnit): String {
+        val value = (toDisplayDistance(meters, unit) * 100.0).roundToInt() / 100.0
+        return when {
+            value <= 0.0 -> "0"
+            value % 1.0 == 0.0 -> value.toInt().toString()
+            else -> String.format(Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
+        }
+    }
+
+    fun formatDistance(meters: Double, unit: WeightUnit): String =
+        "${formatDistanceNumber(meters, unit)} ${distanceUnitLabel(unit)}"
 
     fun formatDurationSeconds(totalSeconds: Long): String {
         val clamped = totalSeconds.coerceAtLeast(0L)

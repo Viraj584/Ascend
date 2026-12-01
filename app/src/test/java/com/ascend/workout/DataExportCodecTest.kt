@@ -13,6 +13,7 @@ import com.ascend.workout.data.local.entity.WorkoutSetWithExercise
 import com.ascend.workout.domain.export.BackupDecodeResult
 import com.ascend.workout.domain.export.DataExportCodec
 import com.ascend.workout.domain.model.Equipment
+import com.ascend.workout.domain.model.ExerciseTrackingType
 import com.ascend.workout.domain.model.MuscleGroup
 import com.ascend.workout.domain.model.RoutineSource
 import com.ascend.workout.domain.model.SetType
@@ -28,7 +29,9 @@ class DataExportCodecTest {
             id = 1L,
             name = "Barbell Bench Press",
             muscleGroup = MuscleGroup.CHEST,
-            equipment = Equipment.BARBELL
+            equipment = Equipment.BARBELL,
+            cueNotes = "Pin height 4",
+            trackingType = ExerciseTrackingType.WEIGHT_REPS
         )
         val routine = RoutineWithExercises(
             routine = RoutineTemplateEntity(
@@ -75,8 +78,12 @@ class DataExportCodecTest {
                         rpe = 8.5f,
                         isCompleted = true,
                         isPr = true,
+                        isRepPr = true,
+                        isVolumePr = true,
                         setType = SetType.WORKING,
-                        supersetGroup = 1
+                        supersetGroup = 1,
+                        durationSeconds = 45,
+                        distanceMeters = 100.0
                     ),
                     exercise = bench
                 )
@@ -108,6 +115,10 @@ class DataExportCodecTest {
         assertEquals(1, snap.workoutSessions.size)
         assertEquals("WORKING", snap.workoutSessions.first().sets.first().setType)
         assertTrue(snap.workoutSessions.first().sets.first().isPr)
+        assertTrue(snap.workoutSessions.first().sets.first().isRepPr)
+        assertTrue(snap.workoutSessions.first().sets.first().isVolumePr)
+        assertEquals(45, snap.workoutSessions.first().sets.first().durationSeconds)
+        assertEquals("Pin height 4", snap.exercises.first().cueNotes)
         assertEquals(80.5, snap.bodyMetrics.first().weightKg!!, 0.01)
     }
 

@@ -3,6 +3,7 @@
     <string name="rest_timer_channel_name">Rest Timer</string>
     <string name="rest_timer_channel_desc">Alerts when your between-set rest timer finishes</string>
     <string name="widget_description">Shows active session status or your next scheduled workout routine for 1-tap launch.</string>
+    <string name="widget_placeholder_subtitle">Tap to train</string>
     <string name="tile_label">Ascend Workout</string>
     <plurals name="set_count">
         <item quantity="one">%1$d set</item>

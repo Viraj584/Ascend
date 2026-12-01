@@ -24,7 +24,9 @@ data class AppSettings(
     val biometricLockEnabled: Boolean = true,
     val hasBackupPin: Boolean = false,
     val healthConnectAutoSync: Boolean = false,
-    val lastHealthSyncAtMillis: Long = 0L
+    val lastHealthSyncAtMillis: Long = 0L,
+    val deloadModeEnabled: Boolean = false,
+    val mesocycleBlockStartMillis: Long = 0L
 )
 
 data class PhysiqueProfile(
@@ -80,6 +82,15 @@ class UserPreferences(context: Context) {
         val biometricEnabled = lockSecrets.biometricEnabled
         val healthAutoSync = prefs.getBoolean(KEY_HEALTH_AUTO_SYNC, false)
         val lastHealthSync = prefs.getLong(KEY_LAST_HEALTH_SYNC, 0L)
+        val deloadMode = prefs.getBoolean(KEY_DELOAD_MODE, false)
+        val storedBlockStart = prefs.getLong(KEY_MESOCYCLE_START, 0L)
+        val blockStart = if (storedBlockStart > 0L) {
+            storedBlockStart
+        } else {
+            val now = System.currentTimeMillis()
+            prefs.edit().putLong(KEY_MESOCYCLE_START, now).apply()
+            now
+        }
 
         return AppSettings(
             weightUnit = unit,
@@ -92,7 +103,9 @@ class UserPreferences(context: Context) {
             biometricLockEnabled = biometricEnabled,
             hasBackupPin = hasPin,
             healthConnectAutoSync = healthAutoSync,
-            lastHealthSyncAtMillis = lastHealthSync
+            lastHealthSyncAtMillis = lastHealthSync,
+            deloadModeEnabled = deloadMode,
+            mesocycleBlockStartMillis = blockStart
         )
     }
 
@@ -181,6 +194,24 @@ class UserPreferences(context: Context) {
     fun setLastHealthSyncAt(timestampMillis: Long) {
         prefs.edit().putLong(KEY_LAST_HEALTH_SYNC, timestampMillis).apply()
         _settings.update { it.copy(lastHealthSyncAtMillis = timestampMillis) }
+    }
+
+    fun setDeloadModeEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DELOAD_MODE, enabled).apply()
+        _settings.update { it.copy(deloadModeEnabled = enabled) }
+    }
+
+    fun resetMesocycleBlock(startMillis: Long = System.currentTimeMillis()) {
+        prefs.edit()
+            .putLong(KEY_MESOCYCLE_START, startMillis)
+            .putBoolean(KEY_DELOAD_MODE, false)
+            .apply()
+        _settings.update {
+            it.copy(
+                mesocycleBlockStartMillis = startMillis,
+                deloadModeEnabled = false
+            )
+        }
     }
 
     fun enableAppLockWithPin(pin: String, enableBiometric: Boolean) {
@@ -346,5 +377,7 @@ class UserPreferences(context: Context) {
         private const val KEY_PROFILE_NOTES = "profile_notes"
         private const val KEY_HEALTH_AUTO_SYNC = "health_connect_auto_sync"
         private const val KEY_LAST_HEALTH_SYNC = "last_health_sync_at"
+        private const val KEY_DELOAD_MODE = "mesocycle_deload_mode"
+        private const val KEY_MESOCYCLE_START = "mesocycle_block_start_ms"
     }
 }

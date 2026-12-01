@@ -8,7 +8,6 @@ import android.service.quicksettings.TileService
 import androidx.core.service.quicksettings.PendingIntentActivityWrapper
 import androidx.core.service.quicksettings.TileServiceCompat
 import com.ascend.workout.AscendApplication
-import com.ascend.workout.MainActivity
 import com.ascend.workout.domain.util.RoutineSorter
 import com.ascend.workout.widget.AscendWidgetIntents
 import kotlinx.coroutines.CoroutineScope
@@ -65,10 +64,11 @@ class AscendQuickTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        val intent = Intent(this, MainActivity::class.java).apply {
+        val intent = Intent().setClassName(this, AscendWidgetIntents.SHORTCUT_ACTIVITY).apply {
             setPackage(packageName)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            val routineId = nextRoutineId
+            val locked = (applicationContext as AscendApplication).container.preferences.settings.value.appLockEnabled
+            val routineId = nextRoutineId.takeUnless { locked }
             if (routineId != null) {
                 putExtra(AscendWidgetIntents.EXTRA_ACTION, AscendWidgetIntents.ACTION_START_ROUTINE)
                 putExtra(AscendWidgetIntents.EXTRA_ROUTINE_ID, routineId)

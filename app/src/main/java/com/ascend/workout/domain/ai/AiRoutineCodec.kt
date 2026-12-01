@@ -2,6 +2,7 @@ package com.ascend.workout.domain.ai
 
 import com.ascend.workout.data.local.entity.ExerciseEntity
 import com.ascend.workout.domain.model.Equipment
+import com.ascend.workout.domain.model.ExerciseTrackingType
 import com.ascend.workout.domain.model.MuscleGroup
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -51,7 +52,8 @@ data class AiExerciseDto(
     val repMax: Int = 12,
     val restSeconds: Int = 90,
     val notes: String = "",
-    val supersetGroup: Int? = null
+    val supersetGroup: Int? = null,
+    val trackingType: String? = null
 )
 
 data class ParsedExerciseDraft(
@@ -64,7 +66,8 @@ data class ParsedExerciseDraft(
     val restSeconds: Int,
     val notes: String,
     val matchedExistingId: Long?,
-    val supersetGroup: Int? = null
+    val supersetGroup: Int? = null,
+    val trackingType: ExerciseTrackingType = ExerciseTrackingType.WEIGHT_REPS
 ) {
     val willCreateCustomExercise: Boolean get() = matchedExistingId == null
 }
@@ -236,9 +239,16 @@ object AiRoutineCodec {
                 }
                 val repMin = exDto.repMin.coerceIn(1, 100)
                 val repMax = exDto.repMax.coerceAtLeast(repMin).coerceIn(1, 100)
+                val resolvedMuscle = matched?.muscleGroup ?: MuscleGroup.fromFlexible(exDto.muscleGroup)
+                val resolvedTracking = matched?.trackingType ?: when {
+                    !exDto.trackingType.isNullOrBlank() -> ExerciseTrackingType.fromRaw(exDto.trackingType)
+                    resolvedMuscle == MuscleGroup.CARDIO -> ExerciseTrackingType.CARDIO
+                    key.contains("plank") || key.contains("wall sit") || key.contains("dead hang") -> ExerciseTrackingType.TIMED
+                    else -> ExerciseTrackingType.WEIGHT_REPS
+                }
                 ParsedExerciseDraft(
                     name = matched?.name ?: exName,
-                    muscleGroup = matched?.muscleGroup ?: MuscleGroup.fromFlexible(exDto.muscleGroup),
+                    muscleGroup = resolvedMuscle,
                     equipment = matched?.equipment ?: Equipment.fromFlexible(exDto.equipment),
                     targetSets = exDto.sets.coerceIn(1, 20),
                     targetRepMin = repMin,
@@ -246,7 +256,8 @@ object AiRoutineCodec {
                     restSeconds = exDto.restSeconds.coerceIn(15, 600),
                     notes = exDto.notes.trim(),
                     matchedExistingId = matched?.id,
-                    supersetGroup = exDto.supersetGroup?.takeIf { it in 1..6 }
+                    supersetGroup = exDto.supersetGroup?.takeIf { it in 1..6 },
+                    trackingType = resolvedTracking
                 )
             }
 

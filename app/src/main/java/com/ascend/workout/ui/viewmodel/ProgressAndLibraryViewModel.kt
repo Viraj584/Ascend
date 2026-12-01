@@ -13,6 +13,10 @@ import com.ascend.workout.data.preferences.UserPreferences
 import com.ascend.workout.data.repository.AscendRepository
 import com.ascend.workout.data.security.AppLockManager
 import com.ascend.workout.di.AppContainer
+import com.ascend.workout.domain.analytics.ConsistencySummary
+import com.ascend.workout.domain.analytics.MesocycleStatus
+import com.ascend.workout.domain.analytics.MuscleRecoveryStatus
+import com.ascend.workout.domain.analytics.TrainingAnalytics
 import com.ascend.workout.domain.export.AscendBackupSnapshot
 import com.ascend.workout.domain.export.BackupDecodeResult
 import com.ascend.workout.domain.export.DataExportCodec
@@ -21,6 +25,7 @@ import com.ascend.workout.health.HealthConnectSyncManager
 import com.ascend.workout.health.HealthSyncSummary
 import com.ascend.workout.domain.model.AppThemeMode
 import com.ascend.workout.domain.model.Equipment
+import com.ascend.workout.domain.model.ExerciseTrackingType
 import com.ascend.workout.domain.model.MuscleGroup
 import com.ascend.workout.domain.model.SetType
 import com.ascend.workout.domain.model.WeightUnit
@@ -75,8 +80,14 @@ data class ProgressOverviewUi(
     val totalWorkouts: Int = 0,
     val totalVolumeKg: Double = 0.0,
     val totalPrs: Int = 0,
+    val oneRmPrs: Int = 0,
+    val repPrs: Int = 0,
+    val volumePrs: Int = 0,
     val weeklyVolumePoints: List<ChartPoint> = emptyList(),
-    val weeklyHardSetsByMuscle: List<MuscleWeeklySetCount> = emptyList()
+    val weeklyHardSetsByMuscle: List<MuscleWeeklySetCount> = emptyList(),
+    val consistency: ConsistencySummary = ConsistencySummary(),
+    val mesocycleStatus: MesocycleStatus = MesocycleStatus(),
+    val muscleReadiness: List<MuscleRecoveryStatus> = emptyList()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -243,10 +254,15 @@ class ProgressAndLibraryViewModel(
 
     val progressOverview: StateFlow<ProgressOverviewUi> = combine(
         completedSessions,
-        settings.map { it.weightUnit }.distinctUntilChanged()
-    ) { sessions, unit ->
+        settings.map { Triple(it.weightUnit, it.mesocycleBlockStartMillis, it.deloadModeEnabled) }
+            .distinctUntilChanged(),
+        profile.map { it.daysPerWeek }.distinctUntilChanged()
+    ) { sessions, (unit, blockStart, deloadActive), weeklyGoal ->
         val totalVol = sessions.sumOf { it.session.totalVolumeKg }
-        val totalPrs = sessions.sumOf { s -> s.sets.count { it.set.isPr } }
+        val oneRmPrs = sessions.sumOf { s -> s.sets.count { it.set.isPr } }
+        val repPrs = sessions.sumOf { s -> s.sets.count { it.set.isRepPr } }
+        val volumePrs = sessions.sumOf { s -> s.sets.count { it.set.isVolumePr } }
+        val totalPrs = sessions.sumOf { s -> s.sets.count { it.set.hasAnyPr } }
 
         val zone = ZoneId.systemDefault()
         val byWeek = sessions
@@ -283,12 +299,31 @@ class ProgressAndLibraryViewModel(
             .sortedByDescending { it.value }
             .map { MuscleWeeklySetCount(it.key, it.value) }
 
+        val consistency = TrainingAnalytics.computeConsistencySummary(
+            sessions = sessions,
+            weeklyGoal = weeklyGoal,
+            zoneId = zone
+        )
+        val mesocycle = TrainingAnalytics.computeMesocycleStatus(
+            sessions = sessions,
+            blockStartMillis = blockStart,
+            deloadModeActive = deloadActive,
+            zoneId = zone
+        )
+        val readiness = TrainingAnalytics.computeMuscleReadiness(sessions = sessions)
+
         ProgressOverviewUi(
             totalWorkouts = sessions.size,
             totalVolumeKg = totalVol,
             totalPrs = totalPrs,
+            oneRmPrs = oneRmPrs,
+            repPrs = repPrs,
+            volumePrs = volumePrs,
             weeklyVolumePoints = byWeek,
-            weeklyHardSetsByMuscle = hardSetsByMuscle
+            weeklyHardSetsByMuscle = hardSetsByMuscle,
+            consistency = consistency,
+            mesocycleStatus = mesocycle,
+            muscleReadiness = readiness
         )
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ProgressOverviewUi())
@@ -331,7 +366,9 @@ class ProgressAndLibraryViewModel(
         muscleGroup: MuscleGroup,
         equipment: Equipment,
         instructions: String,
-        defaultRestSeconds: Int
+        defaultRestSeconds: Int,
+        cueNotes: String = "",
+        trackingType: ExerciseTrackingType = ExerciseTrackingType.WEIGHT_REPS
     ) {
         if (name.isBlank()) return
         viewModelScope.launch {
@@ -340,10 +377,22 @@ class ProgressAndLibraryViewModel(
                 muscleGroup = muscleGroup,
                 equipment = equipment,
                 instructions = instructions,
-                defaultRestSeconds = defaultRestSeconds
+                defaultRestSeconds = defaultRestSeconds,
+                cueNotes = cueNotes,
+                trackingType = trackingType
             )
         }
     }
+
+    fun updateExerciseCueNotes(exerciseId: Long, cueNotes: String) {
+        viewModelScope.launch {
+            repository.updateExerciseCueNotes(exerciseId, cueNotes)
+        }
+    }
+
+    fun setDeloadModeEnabled(enabled: Boolean) = preferences.setDeloadModeEnabled(enabled)
+
+    fun resetMesocycleBlock() = preferences.resetMesocycleBlock()
 
     fun deleteCustomExercise(exercise: ExerciseEntity) {
         viewModelScope.launch {

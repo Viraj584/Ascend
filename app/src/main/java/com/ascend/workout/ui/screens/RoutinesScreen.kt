@@ -59,6 +59,7 @@ import com.ascend.workout.ui.components.PillBadge
 import com.ascend.workout.ui.viewmodel.RoutinesViewModel
 
 private data class DraftRoutineRow(
+    val rowId: String = java.util.UUID.randomUUID().toString(),
     val exercise: ExerciseEntity,
     val sets: Int,
     val repMin: Int,
@@ -116,7 +117,7 @@ fun RoutinesScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
+        item(key = "header", contentType = "header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -342,7 +343,7 @@ private fun RoutineEditorDialog(
                     .height(420.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                item {
+                item(key = "name", contentType = "name") {
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it },
@@ -351,7 +352,7 @@ private fun RoutineEditorDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                item {
+                item(key = "split", contentType = "split") {
                     OutlinedTextField(
                         value = splitTag,
                         onValueChange = { splitTag = it },
@@ -360,7 +361,7 @@ private fun RoutineEditorDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                item {
+                item(key = "description", contentType = "description") {
                     OutlinedTextField(
                         value = description,
                         onValueChange = { description = it },
@@ -371,7 +372,7 @@ private fun RoutineEditorDialog(
                 }
                 items(
                     count = rows.size,
-                    key = { index -> "${rows[index].exercise.id}_$index" },
+                    key = { index -> rows[index].rowId },
                     contentType = { "routine_editor_row" }
                 ) { index ->
                     val row = rows[index]
@@ -486,7 +487,7 @@ private fun RoutineEditorDialog(
                         }
                     }
                 }
-                item {
+                item(key = "add_exercise", contentType = "add_exercise") {
                     OutlinedButton(
                         onClick = { showPicker = true },
                         modifier = Modifier.fillMaxWidth()

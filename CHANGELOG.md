@@ -10,6 +10,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Direct smartwatch sync.
 
+## [1.3.0] - 2026-12-01
+
+### Added
+
+- In-session exercise management: swap an exercise at its current position, move exercises up/down, add or edit persistent cue notes from the workout or library, and optionally sync live exercise/set structure back to the source routine template when finishing.
+- `ExerciseTrackingType` support for `WEIGHT_REPS`, `TIMED` (isometric holds with a one-tap hold timer), and `CARDIO` (distance in `km`/`mi` plus duration), including tracking-type-aware set rows, history hints, and widget/AI/backup handling.
+- Room schema v3 with `MIGRATION_2_3`: exercise `cueNotes`/`trackingType`; set `durationSeconds`, `distanceMeters`, `isRepPr`, and `isVolumePr`; exported schema 3 and a `v2 → v3` migration test.
+- Multi-type PR tracking and recalculation for 1RM/peak, rep, volume, timed-hold, and cardio-distance records, with a PR breakdown in Progress.
+- Training analytics: 12-week consistency calendar heatmap, weekly workout goal/streak from the profile frequency, muscle recovery readiness badges/bars, and mesocycle block week, deload guidance, active-deload toggle, and block reset.
+- Interactive Glance widget action (`CompleteNextSetAction`) that completes the next pending set, starts its rest timer, and refreshes widget/tile state; the widget now collects live Room changes.
+- `TrainingAnalyticsTest`, distance conversion tests, deload advisor tests, timed/multi-PR tests, and expanded backup/migration coverage.
+
+### Changed
+
+- Progressive Overload Advisor skips timed/cardio movements and suggests roughly 75% load and 70% reps while deload mode is active.
+- AI routine import remains `schemaVersion: 1` and additionally accepts an optional exercise `trackingType`; matched exercises retain their saved tracking type and new movements are inferred when omitted.
+- JSON backups remain schema version 1 and now round-trip cue notes, tracking types, timed/cardio fields, and all PR flags with backward-compatible defaults.
+
+### Security
+
+- Widget and tile commands target a non-exported `WorkoutShortcut` activity alias; the public launcher ignores shortcut extras, and the widget receiver is no longer exported.
+- `FLAG_SECURE` is applied whenever App Lock is enabled or the app is locked, and the backup-PIN setup dialog uses `SecureFlagPolicy.SecureOn`.
+- Shortcut commands are only consumed through the protected alias, stay pending while locked, and check onboarding before starting a routine after unlock.
+
+### Fixed
+
+- Reduced Compose work by keeping stable list keys/content types, holding lightweight exercise IDs instead of stale entities, collecting settings/stats only in the open inspection sheet, and preserving unlocked composition state behind App Lock with `rememberSaveableStateHolder`.
+- Widget state now observes Room flows instead of rendering a captured one-shot snapshot; enabling App Lock cancels those subscriptions and switches to generic locked content.
+- Resolved targeted Android/Compose lint findings: moved `modifier` ahead of other optional parameters in shared composables, used `mutableDoubleStateOf` for the plate calculator’s bar weight, and moved the widget placeholder label to `@string/widget_placeholder_subtitle`.
+
 ## [1.2.0] - 2026-12-01
 
 ### Added
@@ -94,7 +124,8 @@ Initial release (`versionCode = 1`). First public snapshot of the offline-first 
 ### Fixed
 - Nothing (initial release).
 
-[Unreleased]: https://github.com/rushabhp-droid/Ascend/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/rushabhp-droid/Ascend/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.3.0
 [1.2.0]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.2.0
 [1.1.0]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.1.0
 [1.0.1]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.0.1

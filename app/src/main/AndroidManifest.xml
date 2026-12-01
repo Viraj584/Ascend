@@ -41,6 +41,11 @@
         </activity>
 
         <activity-alias
+            android:name=".WorkoutShortcut"
+            android:exported="false"
+            android:targetActivity=".MainActivity" />
+
+        <activity-alias
             android:name=".ViewPermissionUsageActivity"
             android:exported="true"
             android:permission="android.permission.START_VIEW_PERMISSION_USAGE"
@@ -53,7 +58,7 @@
 
         <receiver
             android:name=".widget.AscendWorkoutWidgetReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

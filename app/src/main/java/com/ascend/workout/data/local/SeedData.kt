@@ -2,6 +2,7 @@ package com.ascend.workout.data.local
 
 import com.ascend.workout.data.local.entity.ExerciseEntity
 import com.ascend.workout.domain.model.Equipment
+import com.ascend.workout.domain.model.ExerciseTrackingType
 import com.ascend.workout.domain.model.MuscleGroup
 
 object SeedData {
@@ -230,7 +231,8 @@ object SeedData {
             muscleGroup = MuscleGroup.CORE,
             equipment = Equipment.BODYWEIGHT,
             instructions = "Brace abs and glutes in a straight line from shoulders to heels.",
-            defaultRestSeconds = 60
+            defaultRestSeconds = 60,
+            trackingType = ExerciseTrackingType.TIMED
         )
     )
 

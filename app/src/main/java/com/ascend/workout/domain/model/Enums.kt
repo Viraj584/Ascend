@@ -118,3 +118,17 @@ enum class TimerMode(val displayName: String) {
     EMOM("EMOM"),
     CIRCUIT("Circuit")
 }
+
+enum class ExerciseTrackingType(val displayName: String) {
+    WEIGHT_REPS("Weight & Reps"),
+    TIMED("Timed / Isometric"),
+    CARDIO("Cardio / Distance");
+
+    companion object {
+        fun fromRaw(raw: String?): ExerciseTrackingType = when (raw?.trim()?.uppercase()) {
+            "TIMED", "ISOMETRIC", "TIME" -> TIMED
+            "CARDIO", "DISTANCE" -> CARDIO
+            else -> WEIGHT_REPS
+        }
+    }
+}

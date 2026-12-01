@@ -27,7 +27,7 @@ import com.ascend.workout.data.local.entity.WorkoutSetEntity
         WorkoutSetEntity::class,
         BodyMetricEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -47,6 +47,21 @@ abstract class AscendDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE exercises ADD COLUMN cueNotes TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE exercises ADD COLUMN trackingType TEXT NOT NULL DEFAULT 'WEIGHT_REPS'")
+                db.execSQL("UPDATE exercises SET trackingType = 'CARDIO' WHERE muscleGroup = 'CARDIO'")
+                db.execSQL(
+                    "UPDATE exercises SET trackingType = 'TIMED' WHERE LOWER(name) IN ('plank', 'side plank', 'dead hang', 'wall sit')"
+                )
+                db.execSQL("ALTER TABLE workout_sets ADD COLUMN durationSeconds INTEGER")
+                db.execSQL("ALTER TABLE workout_sets ADD COLUMN distanceMeters REAL")
+                db.execSQL("ALTER TABLE workout_sets ADD COLUMN isRepPr INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE workout_sets ADD COLUMN isVolumePr INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AscendDatabase? = null
 
@@ -57,7 +72,7 @@ abstract class AscendDatabase : RoomDatabase() {
                     AscendDatabase::class.java,
                     "ascend_workout.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
                     .build()
                     .also { INSTANCE = it }

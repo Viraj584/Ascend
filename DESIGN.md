@@ -4,7 +4,7 @@
 ## 1. Visual Theme & Atmosphere
 Quiet, focused, utilitarian Material 3 dark interface inspired by modern Android Material You utilities. The atmosphere favors warm obsidian charcoal surfaces, soft tonal elevation layers, pill-shaped active indicators, and clean filled rectangular inputs over harsh neon accents or heavy drop shadows. Built for distraction-free gym logging and quick one-handed navigation.
 
-Ascend follows the system appearance by default. Settings offers Light and Dark overrides and optional wallpaper-derived colors on Android 12 and later. The [README gallery](README.md#screenshots) shows the light appearance.
+Ascend follows the system appearance by default. Settings offers Light and Dark overrides and optional wallpaper-derived colors on Android 12 and later. The [README gallery](README.md#screenshots) shows the app with starter data.
 
 ## 2. Dark Color Palette & Roles
 * **Warm Charcoal Canvas (`#141218`)**: Primary scaffold and app background.
@@ -31,6 +31,10 @@ Clean sans-serif hierarchy (`Roboto Flex` / `Inter`) with strong weight contrast
 ## 5. Layout Principles
 Generous `16dp` outer screen margins, `12dp` vertical card rhythm, clean single-row headers with right-aligned icon actions, and bottom sheets for secondary configuration and inspection flows.
 
-## 6. Active workout controls
+## 6. Active workout and analytics controls
 
-The session header keeps the interval timer, rest timer and Finish action within reach while logging. Each exercise card groups its set rows under a shared weight, reps and RPE header. Superset selection and plate calculations belong to the exercise. Add Set and Add Drop Set sit below its rows. The plate calculator and warm-up generator share a sheet so the lifter can reuse the target weight and bar selection.
+The session header keeps the interval timer, rest timer and Finish action within reach while logging. The idle dashboard places routine start cards above an optional **Mesocycle & Readiness** card: a deload filter chip/switch, a block-reset text action, and a horizontally scrolling row of `Ready` / `Recovering` / `Needs Rest` readiness pills using primary, secondary, and error containers.
+
+Each exercise card groups its set rows under a tracking-type header. Weight-and-reps cards use `KG`/`LBS` × `REPS` with RPE and keep plate calculation, warm-ups, and drop sets. Timed/isometric cards use optional load plus `SEC` and expose a hold-timer icon. Cardio cards use `KM`/`MI` plus `MIN`. An overflow menu groups Swap Exercise, Move Up/Down, Add/Edit Cue Note, Plate Calculator & Warm-up (weight-and-reps only), and Remove Exercise; saved cue notes render inline above the rows. Composite PR badges join `1RM` (or `PR` for timed/cardio peaks), `REP`, and `VOL` with a middot separator.
+
+The finish dialog offers an opt-in template-sync checkbox only when the live structure differs from the source routine. Progress uses the same tonal primitives for the 12-week consistency heatmap (primary alpha steps), weekly-goal progress bar, mesocycle switch, and readiness bars. The Glance widget keeps a compact `Log Set ✓` / `Open` button pair for active sessions; its pre-render placeholder uses the resource-backed, localizable `Tap to train` hint from `@string/widget_placeholder_subtitle`.

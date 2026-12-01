@@ -89,4 +89,12 @@ class WorkoutMathTest {
         assertEquals("22.5", WorkoutMath.formatWeightNumber(WorkoutMath.toCanonicalKg(22.5, WeightUnit.LBS), WeightUnit.LBS))
         assertEquals("100.25", WorkoutMath.formatWeightNumber(100.25, WeightUnit.KG))
     }
+
+    @Test
+    fun `distance conversion and formatting work for km and miles`() {
+        val meters = WorkoutMath.toCanonicalMeters(3.0, WeightUnit.LBS) // 3 miles
+        assertEquals(4828.0, meters, 1.0)
+        assertEquals("3 mi", WorkoutMath.formatDistance(meters, WeightUnit.LBS))
+        assertEquals("2.5 km", WorkoutMath.formatDistance(2500.0, WeightUnit.KG))
+    }
 }

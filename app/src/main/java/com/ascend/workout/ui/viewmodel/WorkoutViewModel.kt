@@ -14,6 +14,10 @@ import com.ascend.workout.data.preferences.AppSettings
 import com.ascend.workout.data.preferences.UserPreferences
 import com.ascend.workout.data.repository.AscendRepository
 import com.ascend.workout.di.AppContainer
+import com.ascend.workout.domain.analytics.MesocycleStatus
+import com.ascend.workout.domain.analytics.MuscleRecoveryStatus
+import com.ascend.workout.domain.analytics.TrainingAnalytics
+import com.ascend.workout.domain.model.ExerciseTrackingType
 import com.ascend.workout.domain.model.SetType
 import com.ascend.workout.domain.model.TimerMode
 import com.ascend.workout.domain.overload.OverloadAdvisor
@@ -58,7 +62,9 @@ private data class PendingSetUpdate(
     val weightKg: Double,
     val reps: Int,
     val rpe: Float?,
-    val setType: SetType
+    val setType: SetType,
+    val durationSeconds: Int?,
+    val distanceMeters: Double?
 )
 
 class WorkoutViewModel(
@@ -85,6 +91,53 @@ class WorkoutViewModel(
     val settings: StateFlow<AppSettings> = preferences.settings
     val restTimer: StateFlow<RestTimerState> = timerManager.state
 
+    private val completedSessionsFlow = repository.observeCompletedSessions()
+        .distinctUntilChanged()
+
+    val muscleReadiness: StateFlow<List<MuscleRecoveryStatus>> = completedSessionsFlow
+        .map { TrainingAnalytics.computeMuscleReadiness(it) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val mesocycleStatus: StateFlow<MesocycleStatus> = combine(
+        completedSessionsFlow,
+        settings.map { it.mesocycleBlockStartMillis to it.deloadModeEnabled }.distinctUntilChanged()
+    ) { sessions, (blockStart, deloadActive) ->
+        TrainingAnalytics.computeMesocycleStatus(
+            sessions = sessions,
+            blockStartMillis = blockStart,
+            deloadModeActive = deloadActive
+        )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MesocycleStatus())
+
+    val canSyncRoutineChanges: StateFlow<Boolean> = combine(activeSession, routines) { session, routineList ->
+        val s = session ?: return@combine false
+        val rid = s.session.routineId ?: return@combine false
+        val template = routineList.firstOrNull { it.routine.id == rid } ?: return@combine false
+        val sessionStructure = s.sets
+            .groupBy { it.set.exerciseOrder }
+            .entries
+            .sortedBy { it.key }
+            .map { (_, items) ->
+                val exId = items.first().exercise.id
+                val workingCount = items.count { !it.set.isWarmup && it.set.setType != SetType.WARMUP }.coerceAtLeast(1)
+                val ss = items.firstOrNull()?.set?.supersetGroup
+                Triple(exId, workingCount, ss)
+            }
+        val templateStructure = template.exercises
+            .sortedBy { it.routineExercise.orderIndex }
+            .map {
+                Triple(
+                    it.exercise.id,
+                    it.routineExercise.targetSets.coerceAtLeast(1),
+                    it.routineExercise.supersetGroup
+                )
+            }
+        sessionStructure != templateStructure
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
     private val _previousHints = MutableStateFlow<Map<Long, List<WorkoutSetEntity>>>(emptyMap())
     val previousHints: StateFlow<Map<Long, List<WorkoutSetEntity>>> = _previousHints.asStateFlow()
 
@@ -92,8 +145,8 @@ class WorkoutViewModel(
         activeSession,
         previousHints,
         routines,
-        settings.map { it.weightUnit }.distinctUntilChanged()
-    ) { session, hints, routineList, unit ->
+        settings.map { it.weightUnit to it.deloadModeEnabled }.distinctUntilChanged()
+    ) { session, hints, routineList, (unit, deloadActive) ->
         if (session == null) return@combine emptyMap()
         val matchedRoutine = session.session.routineId?.let { rid ->
             routineList.firstOrNull { it.routine.id == rid }
@@ -113,7 +166,8 @@ class WorkoutViewModel(
                         previousWorkingSets = prev,
                         targetRepMin = target?.targetRepMin ?: 8,
                         targetRepMax = target?.targetRepMax ?: 12,
-                        unit = unit
+                        unit = unit,
+                        deloadMode = deloadActive
                     )
                     if (suggestion != null) {
                         put(exercise.id, suggestion)
@@ -236,6 +290,49 @@ class WorkoutViewModel(
         }
     }
 
+    fun swapExercise(oldExerciseId: Long, exerciseOrder: Int, newExerciseId: Long) {
+        val sessionId = activeSession.value?.session?.id ?: return
+        viewModelScope.launch {
+            flushAllPendingSetUpdates()
+            repository.swapExerciseInSession(sessionId, oldExerciseId, exerciseOrder, newExerciseId)
+            AscendWorkoutWidget.refresh(appContext)
+        }
+    }
+
+    fun moveExerciseUp(exerciseOrder: Int) {
+        val session = activeSession.value ?: return
+        val orders = session.sets.map { it.set.exerciseOrder }.distinct().sorted()
+        val idx = orders.indexOf(exerciseOrder)
+        if (idx <= 0) return
+        val targetOrder = orders[idx - 1]
+        viewModelScope.launch {
+            flushAllPendingSetUpdates()
+            repository.moveExerciseInSession(session.session.id, exerciseOrder, targetOrder)
+        }
+    }
+
+    fun moveExerciseDown(exerciseOrder: Int) {
+        val session = activeSession.value ?: return
+        val orders = session.sets.map { it.set.exerciseOrder }.distinct().sorted()
+        val idx = orders.indexOf(exerciseOrder)
+        if (idx == -1 || idx >= orders.lastIndex) return
+        val targetOrder = orders[idx + 1]
+        viewModelScope.launch {
+            flushAllPendingSetUpdates()
+            repository.moveExerciseInSession(session.session.id, exerciseOrder, targetOrder)
+        }
+    }
+
+    fun updateExerciseCueNotes(exerciseId: Long, cueNotes: String) {
+        viewModelScope.launch {
+            repository.updateExerciseCueNotes(exerciseId, cueNotes)
+        }
+    }
+
+    fun setDeloadModeEnabled(enabled: Boolean) = preferences.setDeloadModeEnabled(enabled)
+
+    fun resetMesocycleBlock() = preferences.resetMesocycleBlock()
+
     fun addSet(exerciseId: Long, exerciseOrder: Int, setType: SetType = SetType.WORKING) {
         val sessionId = activeSession.value?.session?.id ?: return
         viewModelScope.launch {
@@ -281,16 +378,37 @@ class WorkoutViewModel(
         displayWeight: Double,
         reps: Int,
         rpe: Float?,
-        setType: SetType
+        setType: SetType,
+        durationSeconds: Int? = set.durationSeconds,
+        displayDistance: Double? = null
     ) {
-        val canonicalKg = WorkoutMath.toCanonicalKg(displayWeight, settings.value.weightUnit)
-        val pending = PendingSetUpdate(set, canonicalKg, reps, rpe, setType)
+        val unit = settings.value.weightUnit
+        val canonicalKg = WorkoutMath.toCanonicalKg(displayWeight, unit)
+        val canonicalMeters = displayDistance?.let { WorkoutMath.toCanonicalMeters(it, unit) }
+            ?: set.distanceMeters
+        val pending = PendingSetUpdate(
+            set = set,
+            weightKg = canonicalKg,
+            reps = reps,
+            rpe = rpe,
+            setType = setType,
+            durationSeconds = durationSeconds,
+            distanceMeters = canonicalMeters
+        )
         pendingUpdates[set.id] = pending
         debounceJobs[set.id]?.cancel()
         debounceJobs[set.id] = viewModelScope.launch {
             delay(180L)
             pendingUpdates.remove(set.id)?.let { item ->
-                repository.updateSetValues(item.set, item.weightKg, item.reps, item.rpe, item.setType)
+                repository.updateSetValues(
+                    set = item.set,
+                    weightKg = item.weightKg,
+                    reps = item.reps,
+                    rpe = item.rpe,
+                    setType = item.setType,
+                    durationSeconds = item.durationSeconds,
+                    distanceMeters = item.distanceMeters
+                )
             }
             debounceJobs.remove(set.id)
         }
@@ -305,9 +423,19 @@ class WorkoutViewModel(
                     reps = item.reps.coerceAtLeast(0),
                     rpe = item.rpe?.coerceIn(5.0f, 10.0f),
                     isWarmup = item.setType == SetType.WARMUP,
-                    setType = item.setType
+                    setType = item.setType,
+                    durationSeconds = item.durationSeconds?.coerceAtLeast(0),
+                    distanceMeters = item.distanceMeters?.coerceAtLeast(0.0)
                 )
-                repository.updateSetValues(item.set, item.weightKg, item.reps, item.rpe, item.setType)
+                repository.updateSetValues(
+                    set = item.set,
+                    weightKg = item.weightKg,
+                    reps = item.reps,
+                    rpe = item.rpe,
+                    setType = item.setType,
+                    durationSeconds = item.durationSeconds,
+                    distanceMeters = item.distanceMeters
+                )
                 updated
             } ?: set
 
@@ -319,6 +447,11 @@ class WorkoutViewModel(
             }
             AscendWorkoutWidget.refresh(appContext)
         }
+    }
+
+    fun startTimedSetCountdown(durationSeconds: Int, exerciseName: String) {
+        val seconds = durationSeconds.coerceIn(5, 600)
+        timerManager.start(seconds, "$exerciseName Hold")
     }
 
     fun deleteSet(setId: Long) {
@@ -345,21 +478,26 @@ class WorkoutViewModel(
         }
     }
 
-    fun finishWorkout(notes: String) {
+    fun finishWorkout(notes: String, syncRoutineChanges: Boolean = false) {
         val current = activeSession.value ?: return
         viewModelScope.launch {
             flushAllPendingSetUpdates()
             timerManager.skip()
+            val routineId = current.session.routineId
+            if (syncRoutineChanges && routineId != null) {
+                repository.syncSessionStructureToRoutine(current.session.id, routineId)
+            }
             val finished = repository.finishActiveWorkout(current.session.id, notes) ?: return@launch
-            val latestSession = activeSession.value ?: current
-            val completedWorking = latestSession.sets.filter { it.set.isCompleted }
+            val refreshedSession = repository.getCompletedSessionsOnce()
+                .firstOrNull { it.session.id == finished.id } ?: activeSession.value ?: current
+            val completedWorking = refreshedSession.sets.filter { it.set.isCompleted }
             val durationSec = ((finished.finishedAt ?: System.currentTimeMillis()) - finished.startedAt) / 1000L
             _lastSummary.value = FinishedWorkoutSummary(
                 name = finished.name,
                 durationSeconds = durationSec.coerceAtLeast(0L),
                 totalVolumeKg = finished.totalVolumeKg,
                 completedSets = completedWorking.size,
-                prCount = completedWorking.count { it.set.isPr }
+                prCount = completedWorking.count { it.set.hasAnyPr }
             )
             healthSyncManager.syncSessionIfAutoEnabled(finished)
             refreshSystemSurfaces()
@@ -393,7 +531,15 @@ class WorkoutViewModel(
         keys.forEach { key ->
             debounceJobs.remove(key)?.cancel()
             pendingUpdates.remove(key)?.let { item ->
-                repository.updateSetValues(item.set, item.weightKg, item.reps, item.rpe, item.setType)
+                repository.updateSetValues(
+                    set = item.set,
+                    weightKg = item.weightKg,
+                    reps = item.reps,
+                    rpe = item.rpe,
+                    setType = item.setType,
+                    durationSeconds = item.durationSeconds,
+                    distanceMeters = item.distanceMeters
+                )
             }
         }
     }
