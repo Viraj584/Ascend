@@ -13,6 +13,8 @@ import com.ascend.workout.data.preferences.UserPreferences
 import com.ascend.workout.data.repository.AscendRepository
 import com.ascend.workout.data.security.AppLockManager
 import com.ascend.workout.di.AppContainer
+import com.ascend.workout.domain.export.AscendBackupSnapshot
+import com.ascend.workout.domain.export.BackupDecodeResult
 import com.ascend.workout.domain.export.DataExportCodec
 import com.ascend.workout.health.HealthConnectStatus
 import com.ascend.workout.health.HealthConnectSyncManager
@@ -20,6 +22,7 @@ import com.ascend.workout.health.HealthSyncSummary
 import com.ascend.workout.domain.model.AppThemeMode
 import com.ascend.workout.domain.model.Equipment
 import com.ascend.workout.domain.model.MuscleGroup
+import com.ascend.workout.domain.model.SetType
 import com.ascend.workout.domain.model.WeightUnit
 import com.ascend.workout.domain.util.WorkoutMath
 import com.ascend.workout.ui.components.ChartPoint
@@ -63,11 +66,17 @@ data class BodyStatsSummaryUi(
     val estimatedBmrKcal: Int? = null
 )
 
+data class MuscleWeeklySetCount(
+    val muscleGroup: MuscleGroup,
+    val setCount: Int
+)
+
 data class ProgressOverviewUi(
     val totalWorkouts: Int = 0,
     val totalVolumeKg: Double = 0.0,
     val totalPrs: Int = 0,
-    val weeklyVolumePoints: List<ChartPoint> = emptyList()
+    val weeklyVolumePoints: List<ChartPoint> = emptyList(),
+    val weeklyHardSetsByMuscle: List<MuscleWeeklySetCount> = emptyList()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -89,6 +98,12 @@ class ProgressAndLibraryViewModel(
 
     private val _isHealthSyncing = MutableStateFlow(false)
     val isHealthSyncing: StateFlow<Boolean> = _isHealthSyncing.asStateFlow()
+
+    private val _backupPreview = MutableStateFlow<AscendBackupSnapshot?>(null)
+    val backupPreview: StateFlow<AscendBackupSnapshot?> = _backupPreview.asStateFlow()
+
+    private val _backupFeedback = MutableStateFlow<String?>(null)
+    val backupFeedback: StateFlow<String?> = _backupFeedback.asStateFlow()
 
     val requiredHealthPermissions: Set<String> = healthSyncManager.permissions
 
@@ -173,18 +188,27 @@ class ProgressAndLibraryViewModel(
 
     val selectedExerciseStats: StateFlow<ExerciseStatsUi> = combine(
         _selectedExerciseId,
-        settings.map { it.weightUnit }.distinctUntilChanged()
-    ) { exId, unit ->
-        exId to unit
-    }.flatMapLatest { (exId, unit) ->
+        settings.map { it.weightUnit }.distinctUntilChanged(),
+        bodyStatsSummary.map { it.currentWeightKg }.distinctUntilChanged()
+    ) { exId, unit, currentBwKg ->
+        Triple(exId, unit, currentBwKg)
+    }.flatMapLatest { (exId, unit, currentBwKg) ->
         if (exId == null) {
             flowOf(ExerciseStatsUi())
         } else {
+            val equipment = allExercises.value.firstOrNull { it.id == exId }?.equipment ?: Equipment.OTHER
             repository.observeCompletedSetsForExercise(exId).map { sets ->
-                val working = sets.filter { !it.isWarmup && it.weightKg > 0.0 && it.reps > 0 }
-                val bestWeight = working.maxOfOrNull { it.weightKg } ?: 0.0
+                val working = sets.filter { set ->
+                    val isWarm = set.isWarmup || set.setType == SetType.WARMUP
+                    val effective = WorkoutMath.effectiveLoadKg(set.weightKg, equipment, currentBwKg)
+                    !isWarm && effective > 0.0 && set.reps > 0
+                }
+                val bestWeight = working.maxOfOrNull {
+                    WorkoutMath.effectiveLoadKg(it.weightKg, equipment, currentBwKg)
+                } ?: 0.0
                 val best1Rm = working.maxOfOrNull {
-                    WorkoutMath.estimatedOneRepMaxKg(it.weightKg, it.reps)
+                    val effective = WorkoutMath.effectiveLoadKg(it.weightKg, equipment, currentBwKg)
+                    WorkoutMath.estimatedOneRepMaxKg(effective, it.reps, it.rpe)
                 } ?: 0.0
 
                 val zone = ZoneId.systemDefault()
@@ -193,7 +217,8 @@ class ProgressAndLibraryViewModel(
                     .values
                     .mapNotNull { sessionSets ->
                         val top1Rm = sessionSets.maxOfOrNull {
-                            WorkoutMath.estimatedOneRepMaxKg(it.weightKg, it.reps)
+                            val effective = WorkoutMath.effectiveLoadKg(it.weightKg, equipment, currentBwKg)
+                            WorkoutMath.estimatedOneRepMaxKg(effective, it.reps, it.rpe)
                         } ?: return@mapNotNull null
                         val ts = sessionSets.firstOrNull()?.completedAt ?: System.currentTimeMillis()
                         val dateLabel = Instant.ofEpochMilli(ts).atZone(zone).toLocalDate()
@@ -243,11 +268,27 @@ class ProgressAndLibraryViewModel(
                 )
             }
 
+        val sevenDaysAgoMillis = System.currentTimeMillis() - (7L * 24L * 3600L * 1000L)
+        val hardSetsByMuscle = sessions
+            .filter { (it.session.finishedAt ?: it.session.startedAt) >= sevenDaysAgoMillis }
+            .flatMap { it.sets }
+            .filter {
+                it.set.isCompleted &&
+                    !it.set.isWarmup &&
+                    it.set.setType != SetType.WARMUP
+            }
+            .groupingBy { it.exercise.muscleGroup }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .map { MuscleWeeklySetCount(it.key, it.value) }
+
         ProgressOverviewUi(
             totalWorkouts = sessions.size,
             totalVolumeKg = totalVol,
             totalPrs = totalPrs,
-            weeklyVolumePoints = byWeek
+            weeklyVolumePoints = byWeek,
+            weeklyHardSetsByMuscle = hardSetsByMuscle
         )
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ProgressOverviewUi())
@@ -424,6 +465,33 @@ class ProgressAndLibraryViewModel(
             sessions = sessions,
             bodyMetrics = metrics
         )
+    }
+
+    fun previewBackupJson(rawJson: String) {
+        _backupFeedback.value = null
+        viewModelScope.launch {
+            when (val result = withContext(Dispatchers.Default) { DataExportCodec.decodeAndValidate(rawJson) }) {
+                is BackupDecodeResult.Success -> _backupPreview.value = result.snapshot
+                is BackupDecodeResult.Error -> _backupFeedback.value = result.message
+            }
+        }
+    }
+
+    fun dismissBackupPreview() {
+        _backupPreview.value = null
+    }
+
+    fun setBackupError(message: String) {
+        _backupFeedback.value = message
+    }
+
+    fun restoreBackup(snapshot: AscendBackupSnapshot, replaceAll: Boolean) {
+        _backupPreview.value = null
+        viewModelScope.launch {
+            val summary = repository.restoreBackupSnapshot(snapshot, replaceAll)
+            _backupFeedback.value = "Restored ${summary.exercises} exercise(s), ${summary.routines} routine(s), " +
+                "${summary.sessions} workout(s), and ${summary.bodyMetrics} body log(s)."
+        }
     }
 
     companion object {

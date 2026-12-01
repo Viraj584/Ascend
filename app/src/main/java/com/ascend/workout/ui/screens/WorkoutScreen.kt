@@ -67,8 +67,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -265,8 +271,11 @@ fun WorkoutScreen(
     } else {
         val previousHints by viewModel.previousHints.collectAsStateWithLifecycle()
         val overloadSuggestions by viewModel.overloadSuggestions.collectAsStateWithLifecycle()
+        val isRecoveredSession by viewModel.isRecoveredSession.collectAsStateWithLifecycle()
         ActiveWorkoutView(
             sessionWithSets = currentSession,
+            isRecoveredSession = isRecoveredSession,
+            onDismissRecoveryBanner = viewModel::dismissRecoveryBanner,
             unit = settings.weightUnit,
             defaultRestSeconds = settings.defaultRestSeconds,
             restTimerFlow = viewModel.restTimer,
@@ -277,6 +286,11 @@ fun WorkoutScreen(
             onOpenIntervalTimer = { showIntervalTimerSheet = true },
             onOpenPlateCalculator = { exId, order, exName, weightKg ->
                 plateCalculatorLaunch = PlateCalculatorLaunch(exId, order, exName, weightKg)
+            },
+            onQuickWarmups = { ex, order, fallbackWeightKg ->
+                if (!viewModel.quickGenerateWarmups(ex, order)) {
+                    plateCalculatorLaunch = PlateCalculatorLaunch(ex.id, order, ex.name, fallbackWeightKg)
+                }
             },
             onPauseResumeRest = viewModel::pauseOrResumeRestTimer,
             onAdjustRest = viewModel::adjustRestTimer,
@@ -650,6 +664,8 @@ private fun RestTimerBanner(
 @Composable
 private fun ActiveWorkoutView(
     sessionWithSets: WorkoutSessionWithSets,
+    isRecoveredSession: Boolean,
+    onDismissRecoveryBanner: () -> Unit,
     unit: WeightUnit,
     defaultRestSeconds: Int,
     restTimerFlow: StateFlow<RestTimerState>,
@@ -659,6 +675,7 @@ private fun ActiveWorkoutView(
     onStartManualRest: () -> Unit,
     onOpenIntervalTimer: () -> Unit,
     onOpenPlateCalculator: (Long, Int, String, Double) -> Unit,
+    onQuickWarmups: (ExerciseEntity, Int, Double) -> Unit,
     onPauseResumeRest: () -> Unit,
     onAdjustRest: (Int) -> Unit,
     onSkipRest: () -> Unit,
@@ -710,26 +727,26 @@ private fun ActiveWorkoutView(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
+                BasicTextField(
+                    value = editingTitle,
+                    onValueChange = {
+                        editingTitle = it
+                        onUpdateSessionName(it)
+                    },
+                    maxLines = 2,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    textStyle = MaterialTheme.typography.titleLarge.copy(
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(4.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
                 ) {
-                    BasicTextField(
-                        value = editingTitle,
-                        onValueChange = {
-                            editingTitle = it
-                            onUpdateSessionName(it)
-                        },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.titleLarge.copy(
-                            color = MaterialTheme.colorScheme.onSurface
-                        ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 4.dp)
-                    )
                     IconButton(
                         onClick = onOpenIntervalTimer,
                         modifier = Modifier.size(36.dp)
@@ -803,6 +820,46 @@ private fun ActiveWorkoutView(
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (isRecoveredSession) {
+                item(key = "recovery_banner", contentType = "recovery_banner") {
+                    val startLabel = remember(sessionWithSets.session.startedAt) {
+                        java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.US)
+                            .format(java.util.Date(sessionWithSets.session.startedAt))
+                    }
+                    AscendCard(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        borderColor = MaterialTheme.colorScheme.secondary
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Resume Active Workout",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                Text(
+                                    text = "Recovered session started $startLabel (${sessionWithSets.sets.size} sets)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                                )
+                            }
+                            IconButton(onClick = onDismissRecoveryBanner, modifier = Modifier.size(28.dp)) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = "Dismiss recovery banner",
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             if (grouped.isEmpty()) {
                 item(key = "empty_workout", contentType = "empty_workout") {
                     AscendCard {
@@ -851,6 +908,9 @@ private fun ActiveWorkoutView(
                     onToggleSet = { set -> onToggleSet(set, group.exercise) },
                     onDeleteSet = onDeleteSet,
                     onAddSet = { setType -> onAddSet(group.exercise.id, group.order, setType) },
+                    onQuickWarmups = {
+                        onQuickWarmups(group.exercise, group.order, activeWeightKg)
+                    },
                     onOpenPlateCalculator = {
                         onOpenPlateCalculator(group.exercise.id, group.order, group.exercise.name, activeWeightKg)
                     },
@@ -894,6 +954,7 @@ private fun ExerciseLogCard(
     onToggleSet: (WorkoutSetEntity) -> Unit,
     onDeleteSet: (Long) -> Unit,
     onAddSet: (SetType) -> Unit,
+    onQuickWarmups: () -> Unit,
     onOpenPlateCalculator: () -> Unit,
     onApplyOverload: (OverloadSuggestion) -> Unit,
     onCycleSuperset: () -> Unit,
@@ -1100,23 +1161,32 @@ private fun ExerciseLogCard(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             TextButton(
                 onClick = { onAddSet(SetType.WORKING) },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Add Set")
+                Text("Add Set", maxLines = 1)
             }
             TextButton(
                 onClick = { onAddSet(SetType.DROP_SET) },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Add Drop Set")
+                Text("Drop", maxLines = 1)
+            }
+            TextButton(
+                onClick = onQuickWarmups,
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+            ) {
+                Text("Warm-Ups", maxLines = 1)
             }
         }
     }
@@ -1199,11 +1269,13 @@ private fun SetRowItem(
             val badgeBg = when (effectiveType) {
                 SetType.WARMUP -> MaterialTheme.colorScheme.tertiaryContainer
                 SetType.DROP_SET -> MaterialTheme.colorScheme.secondaryContainer
+                SetType.FAILURE -> MaterialTheme.colorScheme.errorContainer
                 SetType.WORKING -> MaterialTheme.colorScheme.surfaceContainer
             }
             val badgeFg = when (effectiveType) {
                 SetType.WARMUP -> MaterialTheme.colorScheme.onTertiaryContainer
                 SetType.DROP_SET -> MaterialTheme.colorScheme.onSecondaryContainer
+                SetType.FAILURE -> MaterialTheme.colorScheme.onErrorContainer
                 SetType.WORKING -> MaterialTheme.colorScheme.onSurface
             }
             Box(
@@ -1215,7 +1287,8 @@ private fun SetRowItem(
                         val nextType = when (effectiveType) {
                             SetType.WORKING -> SetType.WARMUP
                             SetType.WARMUP -> SetType.DROP_SET
-                            SetType.DROP_SET -> SetType.WORKING
+                            SetType.DROP_SET -> SetType.FAILURE
+                            SetType.FAILURE -> SetType.WORKING
                         }
                         pushUpdate(setType = nextType)
                     },
@@ -1271,8 +1344,7 @@ private fun SetRowItem(
             }
         )
 
-        IconButton(
-            onClick = onToggle,
+        Box(
             modifier = Modifier
                 .size(36.dp)
                 .clip(RoundedCornerShape(10.dp))
@@ -1283,10 +1355,23 @@ private fun SetRowItem(
                         MaterialTheme.colorScheme.surfaceContainer
                     }
                 )
+                .clickable(
+                    onClickLabel = if (set.isCompleted) {
+                        "Mark set incomplete"
+                    } else {
+                        "Mark set complete"
+                    },
+                    role = Role.Checkbox
+                ) { onToggle() }
+                .semantics {
+                    contentDescription = "Set ${set.setNumber} completion"
+                    toggleableState = ToggleableState(set.isCompleted)
+                },
+            contentAlignment = Alignment.Center
         ) {
             Icon(
                 Icons.Rounded.Check,
-                contentDescription = "Complete set",
+                contentDescription = null,
                 tint = if (set.isCompleted) {
                     MaterialTheme.colorScheme.onPrimary
                 } else {

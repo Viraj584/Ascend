@@ -3,6 +3,7 @@ package com.ascend.workout.ui.screens
 import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PersonOutline
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
 import androidx.health.connect.client.PermissionController
@@ -53,7 +55,9 @@ import com.ascend.workout.domain.model.WeightUnit
 import com.ascend.workout.domain.security.PinHasher
 import com.ascend.workout.health.HealthConnectStatus
 import com.ascend.workout.ui.viewmodel.ProgressAndLibraryViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsSheetContent(
@@ -65,9 +69,29 @@ fun SettingsSheetContent(
     val healthPermissionsGranted by viewModel.healthPermissionsGranted.collectAsStateWithLifecycle()
     val healthSyncFeedback by viewModel.healthSyncFeedback.collectAsStateWithLifecycle()
     val isHealthSyncing by viewModel.isHealthSyncing.collectAsStateWithLifecycle()
+    val backupPreview by viewModel.backupPreview.collectAsStateWithLifecycle()
+    val backupFeedback by viewModel.backupFeedback.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val activity = context as? FragmentActivity
     val scope = rememberCoroutineScope()
+
+    val openBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val raw = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                }.getOrNull()
+            }
+            if (raw == null) {
+                viewModel.setBackupError("Unable to read selected backup file.")
+            } else {
+                viewModel.previewBackupJson(raw)
+            }
+        }
+    }
 
     val healthPermissionLauncher = rememberLauncherForActivityResult(
         contract = PermissionController.createRequestPermissionResultContract()
@@ -85,6 +109,43 @@ fun SettingsSheetContent(
     var showSetupPinDialog by remember { mutableStateOf(false) }
     var showChangePinDialog by remember { mutableStateOf(false) }
     var showDisableLockDialog by remember { mutableStateOf(false) }
+
+    backupPreview?.let { snapshot ->
+        AlertDialog(
+            onDismissRequest = viewModel::dismissBackupPreview,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            title = { Text("Restore Backup (v${snapshot.schemaVersion})") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Found ${snapshot.exercises.size} exercise(s), ${snapshot.routines.size} routine(s), " +
+                            "${snapshot.workoutSessions.size} workout session(s), and ${snapshot.bodyMetrics.size} body metric log(s).",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "Merge adds only missing entries. Replace All erases current local workout data before importing.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = { viewModel.restoreBackup(snapshot, replaceAll = false) }) {
+                    Text("Merge")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = viewModel::dismissBackupPreview) {
+                        Text("Cancel")
+                    }
+                    OutlinedButton(onClick = { viewModel.restoreBackup(snapshot, replaceAll = true) }) {
+                        Text("Replace All", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        )
+    }
 
     if (showSetupPinDialog) {
         SetupBackupPinDialog(
@@ -402,23 +463,45 @@ fun SettingsSheetContent(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-        OutlinedButton(
-            onClick = {
-                scope.launch {
-                    val jsonPayload = viewModel.exportBackupJson()
-                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = "application/json"
-                        putExtra(Intent.EXTRA_SUBJECT, "Ascend Workout Backup")
-                        putExtra(Intent.EXTRA_TEXT, jsonPayload)
-                    }
-                    context.startActivity(Intent.createChooser(shareIntent, "Export Ascend JSON Backup"))
-                }
-            },
-            modifier = Modifier.fillMaxWidth()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(Icons.Rounded.Share, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text("Export Full JSON Backup")
+            OutlinedButton(
+                onClick = {
+                    scope.launch {
+                        val jsonPayload = viewModel.exportBackupJson()
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/json"
+                            putExtra(Intent.EXTRA_SUBJECT, "Ascend Workout Backup")
+                            putExtra(Intent.EXTRA_TEXT, jsonPayload)
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "Export Ascend JSON Backup"))
+                    }
+                },
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Rounded.Share, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Export JSON")
+            }
+
+            OutlinedButton(
+                onClick = { openBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Rounded.Restore, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Import JSON")
+            }
+        }
+
+        backupFeedback?.let { msg ->
+            Text(
+                text = msg,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
         }
 
         Spacer(Modifier.height(16.dp))

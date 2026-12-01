@@ -5,7 +5,7 @@ Guidance for AI coding agents working in `/home/dihnald/VibeProjects/Ascend`.
 ## 1. Project Overview
 
 - **App**: Ascend (`com.ascend.workout`), an offline-first Native Android gym workout tracker.
-- **Stack**: Kotlin `2.2.10` (AGP built-in Kotlin), Jetpack Compose (Material 3 dark-first UI, Compose BOM `2024.10.01`), Room `2.8.5` (KSP `2.3.14`), Kotlinx Serialization `1.7.3`, Navigation Compose `2.8.4`.
+- **Stack**: Kotlin `2.2.10` (AGP built-in Kotlin), Jetpack Compose (Material 3 dark-first UI, Compose BOM `2025.05.00`), Room `2.8.5` (KSP `2.3.14`), Kotlinx Serialization `1.8.1`, Navigation Compose `2.8.4`.
 - **Android SDK / Gradle**: AGP `9.5.3`, Gradle `9.9.0`, `minSdk = 28`, `targetSdk = 35`, `compileSdk = 37`, Java `17`. Versions are managed in `gradle/libs.versions.toml`.
 - **Dependency Injection**: Manual DI via `AscendApplication` -> `di/AppContainer.kt` (`database`, `preferences`, `repository`, `timerManager`) and `ViewModelProvider.Factory` companions on each ViewModel.
 
@@ -25,23 +25,27 @@ All Kotlin sources live under `app/src/main/java/com/ascend/workout/`:
   - `data/local/SeedData.kt` — 31 starter exercises and 3 starter PPL routines.
   - `data/preferences/UserPreferences.kt` — `SharedPreferences` + `StateFlow<AppSettings>` (`weightUnit`, `defaultRestSeconds`, `timerSoundEnabled`, `timerVibrationEnabled`, `themeMode`, `dynamicColorEnabled`, `appLockEnabled`, `biometricLockEnabled`, `hasBackupPin`) and `StateFlow<PhysiqueProfile>` + `hasCompletedOnboarding`.
   - `data/security/AppLockManager.kt` — AndroidX `BiometricPrompt` wrapper and app-lock lifecycle state.
-  - `data/repository/AscendRepository.kt` — single source of truth for DB transactions, seeding, active/completed workouts, PR detection, routine CRUD, AI routine import, body metrics, and starting weight baseline seeding.
+  - `data/security/LockSecretsStore.kt` — AndroidKeyStore AES-256-GCM encrypted store for PIN hash/salt & retry deadlines.
+  - `data/repository/AscendRepository.kt` — single source of truth for DB transactions, seeding, active/completed workouts, bodyweight-aware PR detection/recalculation, backup import/restore, routine CRUD, AI routine import, body metrics, and starting weight baseline seeding.
 - **Domain Layer (`domain/`)**:
-  - `domain/model/Enums.kt` — `MuscleGroup`, `Equipment`, `WeightUnit`, `RoutineSource`, `BiologicalSex`, `AppThemeMode` (with `fromFlexible` parsers for AI JSON resilience).
-  - `domain/util/WorkoutMath.kt` — `kg`/`lbs` and `cm`/`ft-in` conversions, Epley 1RM (`estimatedOneRepMaxKg`), BMI (`calculateBmi`), Mifflin-St Jeor BMR (`estimatedBmrKcal`), number & duration formatting.
+  - `domain/model/Enums.kt` — `MuscleGroup`, `Equipment`, `WeightUnit`, `RoutineSource`, `BiologicalSex`, `AppThemeMode`, `SetType`, `TimerMode` (with `fromFlexible` parsers for AI JSON resilience).
+  - `domain/util/WorkoutMath.kt` — `kg`/`lbs` (`0.25 kg` / `0.5 lb` snapped formatting) and `cm`/`ft-in` conversions, Epley 1RM (capped at 15 reps, optional RPE-adjusted `rpe`), `effectiveLoadKg` for bodyweight movements, BMI (`calculateBmi`), Mifflin-St Jeor BMR (`estimatedBmrKcal`), number & duration formatting.
+  - `domain/util/PrRecalculator.kt` — chronological historical PR recalculation across sessions.
   - `domain/util/RoutineSorter.kt` — day-aware routine ordering (`Day N` → weekday → split order → creation order).
   - `domain/security/PinHasher.kt` — PBKDF2WithHmacSHA256 salted PIN hashing and constant-time verification.
-  - `domain/ai/AiRoutineCodec.kt` — guided LLM prompt generator (`buildPrompt`) and resilient JSON parser/validator (`parseAndValidate`) for importing routines from external LLMs via clipboard.
-  - `domain/export/DataExportCodec.kt` — full JSON backup serializer (`AscendBackupSnapshot`).
+  - `domain/ai/AiRoutineCodec.kt` — guided LLM prompt generator (`buildPrompt` with optional 4-week history summary) and resilient JSON parser/validator (`parseAndValidate`) for importing routines from external LLMs via clipboard.
+  - `domain/export/DataExportCodec.kt` — versioned JSON backup serializer & validator/decoder (`AscendBackupSnapshot`).
 - **Timer (`timer/`)**:
-  - `timer/WorkoutTimerManager.kt` — `SystemClock.elapsedRealtime()`-based countdown timer with vibration, `ToneGenerator` beep, and high-priority Android notifications.
+  - `timer/WorkoutTimerManager.kt` — `SystemClock.elapsedRealtime()`-based countdown timer (Rest, EMOM, Circuit) with vibration, `ToneGenerator` beep, `AlarmManager` completion trigger, and notifications.
+  - `timer/RestTimerService.kt` & `timer/RestTimerAlarmReceiver.kt` — `specialUse` foreground service for live countdown lock-screen controls (`-15s`, `+15s`, `Skip`) and Doze wakeup alarm receiver.
 - **UI Layer (`ui/`)**:
-  - `ui/theme/Theme.kt` — `AscendColors`, `AscendTheme(themeMode, dynamicColor)` (Material 3 Light & Dark palettes following system mode by default with manual `System`/`Light`/`Dark` override and optional Android 12+ Dynamic Color; documented in `DESIGN.md`).
+  - `ui/theme/Theme.kt` — `AscendColors`, `AscendTheme(themeMode, dynamicColor)` (Material 3 Light & Dark palettes + Android 12+ Dynamic Color enabled by default and refreshed on wallpaper color changes; documented in `DESIGN.md`).
   - `ui/components/CommonComponents.kt` — `AscendCard`, `PillBadge`, `StatTile`, `TrendLineChart`.
   - `ui/viewmodel/` — `WorkoutViewModel.kt`, `RoutinesViewModel.kt`, `ProgressAndLibraryViewModel.kt`.
   - `ui/screens/` — `PhysiqueSetupScreen.kt`, `AppLockScreen.kt`, `WorkoutScreen.kt`, `RoutinesScreen.kt`, `AiRoutineScreen.kt`, `ExercisesScreen.kt`, `ProgressScreen.kt`, `SettingsSheet.kt`.
-- **Unit Tests (`app/src/test/java/com/ascend/workout/`)**:
-  - `WorkoutMathTest.kt`, `AiRoutineCodecTest.kt`, `RoutineSorterTest.kt`, `PinHasherTest.kt`, `OverloadAdvisorTest.kt`, `PlateCalculatorAndWarmupTest.kt`.
+- **Unit & Migration Tests**:
+  - `app/src/test/java/com/ascend/workout/` — `WorkoutMathTest.kt`, `AiRoutineCodecTest.kt`, `RoutineSorterTest.kt`, `PinHasherTest.kt`, `OverloadAdvisorTest.kt`, `PlateCalculatorAndWarmupTest.kt`, `DataExportCodecTest.kt`, `PrRecalculatorTest.kt`.
+  - `app/src/androidTest/java/com/ascend/workout/AscendMigrationTest.kt` — Room `MigrationTestHelper` validation (`v1` → `v2`).
 
 ## 3. Core Invariants & Conventions
 
@@ -52,7 +56,7 @@ All Kotlin sources live under `app/src/main/java/com/ascend/workout/`:
 5. **Rest Timer Accuracy**: Always derive countdowns from `SystemClock.elapsedRealtime()` rather than accumulating `delay()` ticks so timer state remains accurate across recompositions or brief backgrounding.
 6. **UI Style**: Keep dark-first Material 3 tokens from `AscendColors` and `fontFeatureSettings = "tnum"` on numeric inputs, timers, and counters.
 7. **App lock and PIN retries.** Submit a complete PIN once through `UserPreferences.verifyBackupPin`. Preferences persist the failure count and retry deadline across activity and process recreation. Five failures trigger a 30-second cooldown. Keep backup sharing on the normal background-lock path.
-8. **Android backup rules.** Keep `app/src/main/res/xml/backup_rules.xml` and `data_extraction_rules.xml` aligned. Both exclude the database domain and `ascend_prefs.xml`, including for cloud backup and device transfer on Android 12+. User-initiated JSON export is handled separately.
+8. **Android backup rules.** Keep `app/src/main/res/xml/backup_rules.xml` and `data_extraction_rules.xml` aligned. Both exclude the database domain, `ascend_prefs.xml`, and `ascend_lock_secrets.xml`, including for cloud backup and device transfer on Android 12+. User-initiated JSON export is handled separately.
 
 ## 4. Phase 2 implementation
 
@@ -72,7 +76,7 @@ All packages below belong to the existing `app` Gradle module.
 - A convenience build script `./build-apk.sh` (`debug` or `release`, optional `--skip-tests` / `--install`) auto-discovers a compatible JDK (`17`–`25`, avoiding system JDK `27+`) and the Android SDK, uses local Gradle `9.9.0` (`/usr/bin/gradle`) if the wrapper archive is not cached, generates `local.properties` if missing, runs `testDebugUnitTest`, and copies the output APK into `dist/`.
 - The Gradle wrapper (`./gradlew`, `gradle/wrapper/gradle-wrapper.jar`, `gradle/wrapper/gradle-wrapper.properties`) is configured for Gradle `9.9.0` matching AGP `9.5.3` (with AGP built-in Kotlin and KSP `2.3.14`; do not re-add `org.jetbrains.kotlin.android` to `app/build.gradle.kts`). `.idea/gradle.xml` is configured for local `/usr/share/java/gradle` (`9.9.0`) for instant Android Studio sync.
 - `OverloadAdvisorTest` covers history filtering and load/rep/hold decisions. `PlateCalculatorAndWarmupTest` covers kg/lb loads, empty bars, inexact targets and warm-up conversions. `AiRoutineCodecTest` covers valid and out-of-range superset groups. The JVM tests live in `app/src/test/java/com/ascend/workout/` and run via `./build-apk.sh` or `gradle testDebugUnitTest`.
-- For GitHub releases, increment `versionCode` and `versionName` in `app/build.gradle.kts` and update `CHANGELOG.md`. Version 1.1.0 uses code 3. Run `./gradlew testDebugUnitTest assembleRelease` without the local signing flag, sign the unsigned APK with the project release key, and compare its certificate SHA-256 digest with the previous published APK using `apksigner verify --print-certs`. The convenience script’s release build uses the local debug key.
+- For GitHub releases, increment `versionCode` and `versionName` in `app/build.gradle.kts` and update `CHANGELOG.md`. Version 1.2.0 uses code 4. Run `./gradlew testDebugUnitTest assembleRelease` without the local signing flag, sign the unsigned APK with the project release key, and compare its certificate SHA-256 digest with the previous published APK using `apksigner verify --print-certs`. The convenience script’s release build uses the local debug key.
 - Always update `AGENTS.md` if you add new modules, change DI/database architecture, or complete Phase 2 features.
 
 ## 6. Screenshots and security review

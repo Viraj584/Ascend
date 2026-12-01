@@ -21,16 +21,20 @@ enum class MuscleGroup(val displayName: String) {
                 it.name == normalized || it.displayName.uppercase().replace(" ", "_") == normalized
             } ?: when {
                 "CHEST" in normalized || "PEC" in normalized -> CHEST
-                "BACK" in normalized || "LAT" in normalized || "ROW" in normalized -> BACK
-                "SHOULDER" in normalized || "DELT" in normalized -> SHOULDERS
+                "UPPER_BACK" in normalized || "LOWER_BACK" in normalized || "BACK" in normalized ||
+                    "LAT" in normalized || "TRAP" in normalized || "RHOMBOID" in normalized ||
+                    "ROW" in normalized -> BACK
+                "SHOULDER" in normalized || "DELT" in normalized || "OHP" in normalized -> SHOULDERS
                 "QUAD" in normalized || "LEG" in normalized -> QUADS
-                "HAM" in normalized -> HAMSTRINGS
+                "HAM" in normalized || "POSTERIOR" in normalized -> HAMSTRINGS
                 "GLUTE" in normalized || "HIP" in normalized -> GLUTES
-                "BICEP" in normalized -> BICEPS
+                "BICEP" in normalized || "ARM" == normalized -> BICEPS
                 "TRICEP" in normalized -> TRICEPS
-                "ABS" in normalized || "CORE" in normalized -> CORE
+                "ABS" in normalized || "ABDOMINAL" in normalized || "OBLIQUE" in normalized ||
+                    "CORE" in normalized -> CORE
                 "CALF" in normalized || "CALVES" in normalized -> CALVES
-                "CARDIO" in normalized || "RUN" in normalized -> CARDIO
+                "CARDIO" in normalized || "RUN" in normalized || "HIIT" in normalized ||
+                    "CONDITIONING" in normalized -> CARDIO
                 else -> FULL_BODY
             }
         }
@@ -53,13 +57,16 @@ enum class Equipment(val displayName: String) {
             return entries.firstOrNull {
                 it.name == normalized || it.displayName.uppercase() == normalized
             } ?: when {
-                "BAR" in normalized -> BARBELL
+                "EZ_BAR" in normalized || "CURL_BAR" in normalized || "TRAP_BAR" in normalized ||
+                    "HEX_BAR" in normalized || "BAR" in normalized || "OLYMPIC" in normalized -> BARBELL
                 "DUMB" in normalized || "DB" == normalized -> DUMBBELL
                 "CABLE" in normalized || "PULLEY" in normalized -> CABLE
-                "MACH" in normalized || "SMITH" in normalized -> MACHINE
-                "BODY" in normalized || "BW" == normalized -> BODYWEIGHT
+                "MACH" in normalized || "SMITH" in normalized || "PLATE_LOADED" in normalized ||
+                    "HACK" in normalized || "LEG_PRESS" in normalized -> MACHINE
+                "BODY" in normalized || "BW" == normalized || "CALISTHENICS" in normalized ||
+                    "PULLUP_BAR" in normalized || "DIP" in normalized -> BODYWEIGHT
                 "KETTLE" in normalized || "KB" == normalized -> KETTLEBELL
-                "BAND" in normalized -> BAND
+                "BAND" in normalized || "TUBE" in normalized -> BAND
                 else -> OTHER
             }
         }
@@ -93,11 +100,16 @@ enum class AppThemeMode(val displayName: String) {
 enum class SetType(val shortBadge: String, val displayName: String) {
     WORKING("", "Working"),
     WARMUP("W", "Warm-up"),
-    DROP_SET("D", "Drop Set");
+    DROP_SET("D", "Drop Set"),
+    FAILURE("F", "Failure");
 
     companion object {
-        fun fromRaw(raw: String?): SetType =
-            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: WORKING
+        fun fromRaw(raw: String?): SetType = when (raw?.trim()?.uppercase()) {
+            "DROP", "DROP_SET" -> DROP_SET
+            "WARMUP", "WARM_UP" -> WARMUP
+            "FAILURE" -> FAILURE
+            else -> WORKING
+        }
     }
 }
 

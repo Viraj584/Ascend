@@ -10,6 +10,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Direct smartwatch sync.
 
+## [1.2.0] - 2026-12-01
+
+### Added
+- Full JSON backup import/restore (`OpenDocument`) with schema validation, counts preview, and transactional **Merge** / **Replace All** options.
+- Background `RestTimerService` foreground service and `AlarmManager` completion trigger with `-15s`, `+15s`, and `Skip` lock-screen notification actions.
+- RPE-adjusted 1RM calculation, high-rep Epley distortion cap (15 reps), bodyweight-aware 1RM/PR tracking, and automatic historical PR recalculation on set/session edits or deletions.
+- Keystore-backed `AES-256-GCM` encrypted storage for App Lock PIN secrets (`LockSecretsStore`) and `FLAG_SECURE` window protection while locked.
+- Rolling 7-day hard-set breakdown per `MuscleGroup` in Progress analytics, **Resume Active Workout** recovery banner, 1-tap **Warm-Ups** shortcut, `FAILURE` set type, and 4-week history toggle in AI Routine Builder.
+- Expanded unit test coverage (`DataExportCodecTest`, `PrRecalculatorTest`), Room `MigrationTestHelper` suite (`AscendMigrationTest`), MIT `LICENSE`, and GitHub Actions CI workflow (`.github/workflows/android.yml`).
+
+### Fixed
+- Snapped kg/lbs round-trip display formatting to standard increments (`0.25 kg` / `0.5 lb`) to avoid floating-point drift.
+- Enabled Material You dynamic color by default on Android 12+ and refreshed dynamic palettes on configuration/wallpaper color changes.
+- Expanded lenient AI routine enum aliases and singular/plural exercise matching.
+- Replaced hardcoded maintainer workspace paths in `README.md`.
+- Active workout title now uses the full card width and wraps to two lines instead of clipping long session names beside the timer controls.
+- Set completion control now exposes its checkbox role, checked state, mark-complete/incomplete action labels, and a per-set description to accessibility services.
+- Progress analytics and workout history set counts now use plural-aware strings, so single sets read as `1 set` instead of `1 sets`.
+
 ## [1.1.0] - 2026-12-01
 
 ### Added
@@ -75,7 +94,8 @@ Initial release (`versionCode = 1`). First public snapshot of the offline-first 
 ### Fixed
 - Nothing (initial release).
 
-[Unreleased]: https://github.com/rushabhp-droid/Ascend/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/rushabhp-droid/Ascend/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.2.0
 [1.1.0]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.1.0
 [1.0.1]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.0.1
 [1.0.0]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.0.0

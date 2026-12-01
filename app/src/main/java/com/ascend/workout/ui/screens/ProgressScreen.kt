@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -25,6 +26,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -40,10 +42,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ascend.workout.R
 import com.ascend.workout.data.local.entity.BodyMetricEntity
 import com.ascend.workout.data.local.entity.WorkoutSessionWithSets
 import com.ascend.workout.domain.model.WeightUnit
@@ -54,6 +58,7 @@ import com.ascend.workout.ui.components.PillBadge
 import com.ascend.workout.ui.components.StatTile
 import com.ascend.workout.ui.components.TrendLineChart
 import com.ascend.workout.ui.viewmodel.BodyStatsSummaryUi
+import com.ascend.workout.ui.viewmodel.MuscleWeeklySetCount
 import com.ascend.workout.ui.viewmodel.ProgressAndLibraryViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -153,6 +158,7 @@ fun ProgressScreen(
                 totalVolumeKg = overview.totalVolumeKg,
                 totalPrs = overview.totalPrs,
                 weeklyVolumePoints = overview.weeklyVolumePoints,
+                weeklyHardSetsByMuscle = overview.weeklyHardSetsByMuscle,
                 sessions = sessions,
                 unit = settings.weightUnit,
                 onInspectSession = { inspectedSession = it },
@@ -288,6 +294,7 @@ private fun AnalyticsAndHistoryTab(
     totalVolumeKg: Double,
     totalPrs: Int,
     weeklyVolumePoints: List<ChartPoint>,
+    weeklyHardSetsByMuscle: List<MuscleWeeklySetCount>,
     sessions: List<WorkoutSessionWithSets>,
     unit: WeightUnit,
     onInspectSession: (WorkoutSessionWithSets) -> Unit,
@@ -341,6 +348,50 @@ private fun AnalyticsAndHistoryTab(
                     lineColor = MaterialTheme.colorScheme.primary,
                     unitSuffix = " ${unit.label}"
                 )
+            }
+        }
+
+        if (weeklyHardSetsByMuscle.isNotEmpty()) {
+            item {
+                val maxSets = remember(weeklyHardSetsByMuscle) {
+                    (weeklyHardSetsByMuscle.maxOfOrNull { it.setCount } ?: 1).coerceAtLeast(1)
+                }
+                AscendCard {
+                    Text(
+                        "Weekly Hard Sets (Last 7 Days)",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    weeklyHardSetsByMuscle.forEach { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = item.muscleGroup.displayName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.width(100.dp)
+                            )
+                            LinearProgressIndicator(
+                                progress = { item.setCount.toFloat() / maxSets.toFloat() },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(8.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                            )
+                            Text(
+                                text = pluralStringResource(R.plurals.set_count, item.setCount, item.setCount),
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -409,7 +460,7 @@ private fun AnalyticsAndHistoryTab(
                             color = MaterialTheme.colorScheme.secondary
                         )
                         Text(
-                            text = "$completedSets sets",
+                            text = pluralStringResource(R.plurals.set_count, completedSets, completedSets),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

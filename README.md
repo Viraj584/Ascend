@@ -2,17 +2,17 @@
 
 **Ascend** (`com.ascend.workout`) is a 100% offline-first Native Android gym workout tracker built with **Kotlin**, **Jetpack Compose (Material 3)**, **Room**, and **Kotlinx Serialization**. Designed around a minimal, warm-charcoal Material You dark UI, it pairs zero-friction set logging with an **AI Prompt → JSON Routine Importer** so you can generate custom splits with any external LLM without accounts, subscriptions, or network permissions.
 
-Ascend 1.1.0 adds the workout tools, Health Connect integration, and shortcuts shown below. Install the signed APK on Android 9 or newer to update an existing release installation. [Download Ascend 1.1.0](https://github.com/rushabhp-droid/Ascend/releases/download/v1.1.0/Ascend-1.1.0.apk) · [Changelog](CHANGELOG.md)
+Ascend 1.2.0 adds JSON backup import/restore, a background rest timer service, bodyweight-aware PR tracking, Keystore-backed App Lock secrets, and rolling hard-set analytics. Install the signed APK on Android 9 or newer to update an existing release installation. [Download Ascend 1.2.0](https://github.com/rushabhp-droid/Ascend/releases/download/v1.2.0/Ascend-1.2.0.apk) · [Changelog](CHANGELOG.md)
 
 ---
 
 ## Screenshots
 
-Captured from the current debug build on an Android 17 emulator using the starter routines. Tap an image to view it at full resolution.
+Captured on an Android 17 emulator using the starter routines. Tap an image to view it at full resolution.
 
 | Workout | Live workout | Progress |
 | :---: | :---: | :---: |
-| [![Workout home with options to start an empty session or a Push/Pull/Legs routine](docs/screenshots/workout.webp)](docs/screenshots/workout.webp) | [![Pull Day set logger with weight, reps, RPE, superset and drop-set controls](docs/screenshots/logger.webp)](docs/screenshots/logger.webp) | [![Progress dashboard before the first completed workout, with workout totals and a weekly volume chart placeholder](docs/screenshots/progress.webp)](docs/screenshots/progress.webp) |
+| [![Workout home with options to start an empty session or a Push/Pull/Legs routine](docs/screenshots/workout.webp)](docs/screenshots/workout.webp) | [![Push Day workout with one completed bench press set and an active rest timer](docs/screenshots/logger.webp)](docs/screenshots/logger.webp) | [![Progress after one workout with 200 kg of volume and one weekly chest set](docs/screenshots/progress.webp)](docs/screenshots/progress.webp) |
 
 | Routine templates | AI Routine Builder | Exercise library |
 | :---: | :---: | :---: |
@@ -29,19 +29,20 @@ Captured from the current debug build on an Android 17 emulator using the starte
 - Start an empty session or launch directly from any routine template.
 - Log working sets and warm-up sets (`W` toggle) with weight, reps, and optional RPE, alongside previous-session hints (`Last: 80 kg × 8`).
 - Automatic **Personal Record (PR)** detection using the Epley 1RM formula.
-- Elapsed-realtime rest countdown timer (`SystemClock.elapsedRealtime()`) with `-15s` / `+15s`, pause/resume, skip, vibration, tone alert, and Android notifications.
+- Elapsed-realtime rest countdown timer (`SystemClock.elapsedRealtime()`) backed by an Android `ForegroundService` (`RestTimerService`) and `AlarmManager` completion trigger with lock-screen `-15s` / `+15s` / `Skip` actions, vibration, tone alert, and Android notifications.
+- **Resume Active Workout** recovery banner on cold launch with automatic pending-edit flush on backgrounding, plus **1-tap Warm-Ups** and failure (`F`) set badges.
 
 ### 3. Routine Templates & AI Routine Builder
 - Pre-seeded with 31 movements and a 3-day Push / Pull / Legs split.
 - Full create, edit, reorder, duplicate, and delete support.
 - **Copy Prompt → Paste JSON Workflow**:
-  - Builds a tailored prompt embedding your physique profile, equipment, constraints, Ascend's local exercise catalog, and strict JSON schema.
-  - Paste the JSON reply from ChatGPT, Claude, Gemini, or any local model; Ascend strips markdown fences, matches existing exercises case-insensitively, flags any new custom movements, lets you edit before saving, and imports everything atomically into Room.
+  - Builds a tailored prompt embedding your physique profile, equipment, constraints, Ascend's local exercise catalog, optional **4-week training history** summary, and strict JSON schema.
+  - Paste the JSON reply from ChatGPT, Claude, Gemini, or any local model; Ascend strips markdown fences, matches existing exercises with plural/alias normalization, flags custom movements and invalid bounds, lets you edit before saving, and imports atomically into Room.
 
 ### 4. Exercise Library, Analytics & Body Log
-- Searchable exercise catalog filterable by muscle group and equipment, with custom exercise creation, form cues, and per-exercise estimated 1RM progression charts.
-- Lifetime workout KPIs, weekly volume trend chart, inspectable session history, and a bodyweight/body-fat/circumference log.
-- System, Light, and Dark themes with optional Material You Dynamic Color on Android 12+.
+- Searchable exercise catalog filterable by muscle group and equipment, with custom exercise creation, form cues, and per-exercise **RPE-adjusted** & **bodyweight-aware** estimated 1RM progression charts (with automatic historical PR recalculation on edit/delete).
+- Lifetime workout KPIs, weekly volume trend chart, **Weekly Hard Sets (Last 7 Days)** per muscle group, inspectable session history, and a bodyweight/body-fat/circumference log.
+- System, Light, and Dark themes with manual override and Android 12+ Dynamic Color tracking live wallpaper changes.
 
 ### Phase 2 workout tools
 
@@ -58,9 +59,9 @@ Captured from the current debug build on an Android 17 emulator using the starte
 
 ### App Lock & Backups
 
-- With App Lock enabled, unlock with your backup PIN or fingerprint. Five incorrect PIN submissions trigger a 30-second PIN cooldown. Restarting Ascend preserves the retry count and any active cooldown.
-- Export a full JSON backup through the Android share sheet in Settings. If sharing sends Ascend to the background, App Lock requires authentication when you return.
-- Android cloud backup and device-to-device transfer exclude the workout database and app preferences, including your profile and PIN verification data.
+- With App Lock enabled, unlock with your backup PIN or fingerprint. Credentials and retry deadlines are encrypted with Android Keystore (`AES-256-GCM`) and excluded from Android backups. Five incorrect PIN submissions trigger a 30-second cooldown, and `FLAG_SECURE` prevents app-switcher screenshots while locked.
+- **Export & Restore JSON Backups:** Export a versioned JSON snapshot through the share sheet, or pick a backup file in Settings via Android's document picker to preview counts and **Merge** or **Replace All** atomically inside Room.
+- Android cloud backup and device-to-device transfer exclude the workout database, app preferences, and encrypted lock secrets.
 
 ---
 
@@ -69,11 +70,11 @@ Captured from the current debug build on an Android 17 emulator using the starte
 | Layer | Technology |
 | :--- | :--- |
 | **Language** | Kotlin `2.2.10` (AGP built-in Kotlin) |
-| **UI** | Jetpack Compose (Compose BOM `2024.10.01`), Material 3, Navigation Compose `2.8.4` |
+| **UI** | Jetpack Compose (Compose BOM `2025.05.00`), Material 3, Navigation Compose `2.8.4` |
 | **Database** | Room `2.8.5` (KSP `2.3.14`, exported schemas in `app/schemas/`) |
 | **Health Connect** | `androidx.health.connect:connect-client:1.1.0` |
 | **Home screen widget** | `androidx.glance:glance-appwidget:1.1.1` and `androidx.glance:glance-material3:1.1.1` |
-| **Serialization** | `kotlinx-serialization-json` `1.7.3` |
+| **Serialization** | `kotlinx-serialization-json` `1.8.1` |
 | **Build System** | AGP `9.5.3`, Gradle `9.9.0`, Java `17` bytecode (`minSdk = 28`, `compileSdk = 37`, `targetSdk = 35`) |
 
 ---
@@ -182,14 +183,14 @@ Use `./build-apk.sh` (auto-discovers JDK `17`–`25` and the Android SDK, uses l
 The script signs local release APKs with this machine's debug key so they can update a debug installation signed on the same machine. GitHub release APKs use the project’s release signing key so Android can install updates over earlier published versions.
 
 ### Unit Tests
-Unit tests live under `app/src/test/java/com/ascend/workout/` (`WorkoutMathTest`, `RoutineSorterTest`, `PinHasherTest`, `AiRoutineCodecTest`, `OverloadAdvisorTest`, and `PlateCalculatorAndWarmupTest`):
+Unit tests live under `app/src/test/java/com/ascend/workout/` (`WorkoutMathTest`, `RoutineSorterTest`, `PinHasherTest`, `AiRoutineCodecTest`, `OverloadAdvisorTest`, `PlateCalculatorAndWarmupTest`, `DataExportCodecTest`, and `PrRecalculatorTest`), and instrumented Room migration tests live under `app/src/androidTest/java/com/ascend/workout/AscendMigrationTest.kt`:
 
 ```bash
-gradle testDebugUnitTest
+./gradlew testDebugUnitTest lintDebug
 ```
 
 ---
 
 ## License
 
-No license file is currently included in this repository; add a `LICENSE` file (for example MIT or Apache-2.0) before public distribution.
+Licensed under the MIT License — see [LICENSE](LICENSE).

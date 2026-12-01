@@ -1,9 +1,12 @@
 package com.ascend.workout.timer
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.ToneGenerator
@@ -79,6 +82,8 @@ class WorkoutTimerManager(
             mode = TimerMode.REST,
             phase = IntervalPhase.REST
         )
+        scheduleCompletionAlarm(endElapsedRealtimeMs)
+        RestTimerService.sync(context)
         launchTicker()
     }
 
@@ -108,6 +113,8 @@ class WorkoutTimerManager(
             workSeconds = safeWork,
             restIntervalSeconds = safeRest
         )
+        scheduleCompletionAlarm(endElapsedRealtimeMs)
+        RestTimerService.sync(context)
         launchTicker()
     }
 
@@ -116,6 +123,7 @@ class WorkoutTimerManager(
         if (!current.isActive) return
         if (current.isRunning) {
             tickJob?.cancel()
+            cancelCompletionAlarm()
             val rem = ((endElapsedRealtimeMs - SystemClock.elapsedRealtime() + 999L) / 1000L)
                 .toInt()
                 .coerceAtLeast(1)
@@ -124,9 +132,12 @@ class WorkoutTimerManager(
                 isPaused = true,
                 remainingSeconds = rem
             )
+            RestTimerService.sync(context)
         } else {
             endElapsedRealtimeMs = SystemClock.elapsedRealtime() + current.remainingSeconds * 1000L
             _state.value = current.copy(isRunning = true, isPaused = false)
+            scheduleCompletionAlarm(endElapsedRealtimeMs)
+            RestTimerService.sync(context)
             launchTicker()
         }
     }
@@ -138,16 +149,26 @@ class WorkoutTimerManager(
         val newTotal = maxOf(current.totalSeconds, newRemaining)
         if (current.isRunning) {
             endElapsedRealtimeMs = SystemClock.elapsedRealtime() + newRemaining * 1000L
+            scheduleCompletionAlarm(endElapsedRealtimeMs)
         }
         _state.value = current.copy(
             totalSeconds = newTotal,
             remainingSeconds = newRemaining
         )
+        RestTimerService.sync(context)
     }
 
     fun skip() {
         tickJob?.cancel()
+        cancelCompletionAlarm()
         _state.value = RestTimerState()
+        RestTimerService.stop(context)
+    }
+
+    fun onAlarmTriggered() {
+        val current = _state.value
+        if (!current.isRunning) return
+        handlePhaseElapsed(SystemClock.elapsedRealtime())
     }
 
     private fun launchTicker() {
@@ -156,23 +177,9 @@ class WorkoutTimerManager(
                 val now = SystemClock.elapsedRealtime()
                 val remainingMs = endElapsedRealtimeMs - now
                 if (remainingMs <= 0L) {
-                    val current = _state.value
-                    if (current.mode == TimerMode.REST) {
-                        _state.value = RestTimerState()
-                        onTimerFinished(current.exerciseName, isIntervalComplete = false)
-                        break
-                    } else {
-                        val advanced = advanceIntervalPhase(current, now)
-                        if (advanced == null) {
-                            _state.value = RestTimerState()
-                            onTimerFinished(current.exerciseName, isIntervalComplete = true)
-                            break
-                        } else {
-                            playCueFeedback()
-                            _state.value = advanced
-                            continue
-                        }
-                    }
+                    val keepTicking = handlePhaseElapsed(now)
+                    if (!keepTicking) break
+                    continue
                 }
                 val sec = ((remainingMs + 999L) / 1000L).toInt()
                 val current = _state.value
@@ -184,6 +191,77 @@ class WorkoutTimerManager(
                 delay(untilNextBoundaryMs)
             }
         }
+    }
+
+    @Synchronized
+    private fun handlePhaseElapsed(now: Long): Boolean {
+        val current = _state.value
+        if (!current.isRunning) return false
+        if (endElapsedRealtimeMs - now > 250L) return true
+        return if (current.mode == TimerMode.REST) {
+            tickJob?.cancel()
+            cancelCompletionAlarm()
+            _state.value = RestTimerState()
+            RestTimerService.stop(context)
+            onTimerFinished(current.exerciseName, isIntervalComplete = false)
+            false
+        } else {
+            val advanced = advanceIntervalPhase(current, now)
+            if (advanced == null) {
+                tickJob?.cancel()
+                cancelCompletionAlarm()
+                _state.value = RestTimerState()
+                RestTimerService.stop(context)
+                onTimerFinished(current.exerciseName, isIntervalComplete = true)
+                false
+            } else {
+                playCueFeedback()
+                _state.value = advanced
+                scheduleCompletionAlarm(endElapsedRealtimeMs)
+                RestTimerService.sync(context)
+                true
+            }
+        }
+    }
+
+    private fun scheduleCompletionAlarm(triggerAtElapsedMs: Long) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val pendingIntent = alarmPendingIntent()
+        val canExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            alarmManager.canScheduleExactAlarms()
+        } else {
+            true
+        }
+        runCatching {
+            if (canExact) {
+                alarmManager.setExactAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    triggerAtElapsedMs,
+                    pendingIntent
+                )
+            } else {
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    triggerAtElapsedMs,
+                    pendingIntent
+                )
+            }
+        }
+    }
+
+    private fun cancelCompletionAlarm() {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        alarmManager.cancel(alarmPendingIntent())
+    }
+
+    private fun alarmPendingIntent(): PendingIntent {
+        val intent = Intent(context, RestTimerAlarmReceiver::class.java)
+        return PendingIntent.getBroadcast(
+            context,
+            ALARM_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
     private fun advanceIntervalPhase(current: RestTimerState, nowMs: Long): RestTimerState? {
@@ -291,5 +369,6 @@ class WorkoutTimerManager(
     companion object {
         private const val CHANNEL_ID = "ascend_rest_timer"
         private const val NOTIFICATION_ID = 1001
+        private const val ALARM_REQUEST_CODE = 1003
     }
 }

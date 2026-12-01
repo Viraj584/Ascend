@@ -45,6 +45,9 @@ interface ExerciseDao {
 
     @Delete
     suspend fun delete(exercise: ExerciseEntity)
+
+    @Query("DELETE FROM exercises")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -78,6 +81,9 @@ interface RoutineDao {
 
     @Query("DELETE FROM routine_exercises WHERE routineId = :routineId")
     suspend fun deleteRoutineExercises(routineId: Long)
+
+    @Query("DELETE FROM routine_templates")
+    suspend fun deleteAllRoutines()
 }
 
 @Dao
@@ -176,6 +182,25 @@ interface WorkoutDao {
     @Transaction
     @Query("SELECT * FROM workout_sessions WHERE finishedAt IS NOT NULL ORDER BY startedAt DESC")
     suspend fun getCompletedSessionsOnce(): List<WorkoutSessionWithSets>
+
+    @Query("SELECT * FROM workout_sets WHERE id = :setId LIMIT 1")
+    suspend fun getSetById(setId: Long): WorkoutSetEntity?
+
+    @Query("SELECT DISTINCT exerciseId FROM workout_sets WHERE sessionId = :sessionId")
+    suspend fun getExerciseIdsForSession(sessionId: Long): List<Long>
+
+    @Query(
+        """
+        SELECT ws.* FROM workout_sets ws
+        INNER JOIN workout_sessions s ON ws.sessionId = s.id
+        WHERE ws.exerciseId = :exerciseId
+        ORDER BY s.startedAt ASC, ws.exerciseOrder ASC, ws.setNumber ASC
+        """
+    )
+    suspend fun getSetsForExerciseChronological(exerciseId: Long): List<WorkoutSetEntity>
+
+    @Query("DELETE FROM workout_sessions")
+    suspend fun deleteAllSessions()
 }
 
 @Dao
@@ -186,9 +211,15 @@ interface BodyMetricDao {
     @Query("SELECT * FROM body_metrics ORDER BY recordedAt DESC")
     suspend fun getAllOnce(): List<BodyMetricEntity>
 
+    @Query("SELECT weightKg FROM body_metrics WHERE weightKg IS NOT NULL AND weightKg > 0 ORDER BY recordedAt DESC LIMIT 1")
+    suspend fun getLatestWeightKg(): Double?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(metric: BodyMetricEntity): Long
 
     @Query("DELETE FROM body_metrics WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM body_metrics")
+    suspend fun deleteAll()
 }

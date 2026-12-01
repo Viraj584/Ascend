@@ -2,6 +2,7 @@ package com.ascend.workout.data.preferences
 
 import android.content.Context
 import android.os.Build
+import com.ascend.workout.data.security.LockSecretsStore
 import com.ascend.workout.domain.model.AppThemeMode
 import com.ascend.workout.domain.model.BiologicalSex
 import com.ascend.workout.domain.model.Equipment
@@ -46,6 +47,11 @@ data class PhysiqueProfile(
 
 class UserPreferences(context: Context) {
     private val prefs = context.getSharedPreferences("ascend_prefs", Context.MODE_PRIVATE)
+    private val lockStore = LockSecretsStore(context.applicationContext)
+
+    init {
+        migrateLegacyLockSecretsIfPresent()
+    }
 
     private val _settings = MutableStateFlow(loadSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
@@ -68,10 +74,10 @@ class UserPreferences(context: Context) {
         )
         val themeModeName = prefs.getString(KEY_THEME_MODE, AppThemeMode.SYSTEM.name)
         val themeMode = AppThemeMode.entries.firstOrNull { it.name == themeModeName } ?: AppThemeMode.SYSTEM
-        val hasPin = !prefs.getString(KEY_LOCK_PIN_HASH, null).isNullOrBlank() &&
-            !prefs.getString(KEY_LOCK_PIN_SALT, null).isNullOrBlank()
-        val lockEnabled = prefs.getBoolean(KEY_LOCK_ENABLED, false) && hasPin
-        val biometricEnabled = prefs.getBoolean(KEY_LOCK_BIOMETRIC, true)
+        val lockSecrets = lockStore.read()
+        val hasPin = lockSecrets.hasBackupPin
+        val lockEnabled = lockSecrets.appLockEnabled
+        val biometricEnabled = lockSecrets.biometricEnabled
         val healthAutoSync = prefs.getBoolean(KEY_HEALTH_AUTO_SYNC, false)
         val lastHealthSync = prefs.getLong(KEY_LAST_HEALTH_SYNC, 0L)
 
@@ -179,12 +185,12 @@ class UserPreferences(context: Context) {
 
     fun enableAppLockWithPin(pin: String, enableBiometric: Boolean) {
         val hashed = PinHasher.hashPin(pin)
-        prefs.edit()
-            .putString(KEY_LOCK_PIN_SALT, hashed.saltBase64)
-            .putString(KEY_LOCK_PIN_HASH, hashed.hashBase64)
-            .putBoolean(KEY_LOCK_ENABLED, true)
-            .putBoolean(KEY_LOCK_BIOMETRIC, enableBiometric)
-            .apply()
+        lockStore.saveCredentials(
+            saltBase64 = hashed.saltBase64,
+            hashBase64 = hashed.hashBase64,
+            appLockEnabled = true,
+            biometricEnabled = enableBiometric
+        )
         _settings.update {
             it.copy(
                 appLockEnabled = true,
@@ -196,24 +202,23 @@ class UserPreferences(context: Context) {
 
     fun updateBackupPin(newPin: String) {
         val hashed = PinHasher.hashPin(newPin)
-        prefs.edit()
-            .putString(KEY_LOCK_PIN_SALT, hashed.saltBase64)
-            .putString(KEY_LOCK_PIN_HASH, hashed.hashBase64)
-            .apply()
+        val current = _settings.value
+        lockStore.saveCredentials(
+            saltBase64 = hashed.saltBase64,
+            hashBase64 = hashed.hashBase64,
+            appLockEnabled = current.appLockEnabled,
+            biometricEnabled = current.biometricLockEnabled
+        )
         _settings.update { it.copy(hasBackupPin = true) }
     }
 
     fun setBiometricLockEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_LOCK_BIOMETRIC, enabled).apply()
+        lockStore.setBiometricEnabled(enabled)
         _settings.update { it.copy(biometricLockEnabled = enabled) }
     }
 
     fun disableAppLock() {
-        prefs.edit()
-            .putBoolean(KEY_LOCK_ENABLED, false)
-            .remove(KEY_LOCK_PIN_SALT)
-            .remove(KEY_LOCK_PIN_HASH)
-            .apply()
+        lockStore.clearAll()
         _settings.update {
             it.copy(
                 appLockEnabled = false,
@@ -223,33 +228,59 @@ class UserPreferences(context: Context) {
     }
 
     fun pinCooldownSeconds(): Int {
-        val remaining = prefs.getLong(KEY_PIN_RETRY_AT, 0L) - System.currentTimeMillis()
+        val remaining = lockStore.read().pinRetryAtMillis - System.currentTimeMillis()
         return ((remaining.coerceIn(0L, 30_000L) + 999L) / 1000L).toInt()
     }
 
     @Synchronized
     fun resetPinAttempts() {
-        prefs.edit().remove(KEY_PIN_FAILURES).remove(KEY_PIN_RETRY_AT).apply()
+        lockStore.savePinRetryState(failures = 0, retryAtMillis = 0L)
     }
 
     @Synchronized
     fun verifyBackupPin(candidatePin: String): Boolean {
         if (pinCooldownSeconds() > 0) return false
-        val salt = prefs.getString(KEY_LOCK_PIN_SALT, null) ?: return false
-        val hash = prefs.getString(KEY_LOCK_PIN_HASH, null) ?: return false
+        val secrets = lockStore.read()
+        val salt = secrets.pinSaltBase64 ?: return false
+        val hash = secrets.pinHashBase64 ?: return false
         if (PinHasher.verifyPin(candidatePin, salt, hash)) {
             resetPinAttempts()
             return true
         }
-        val failures = prefs.getInt(KEY_PIN_FAILURES, 0) + 1
-        val edit = prefs.edit()
+        val failures = secrets.pinFailures + 1
         if (failures >= 5) {
-            edit.remove(KEY_PIN_FAILURES).putLong(KEY_PIN_RETRY_AT, System.currentTimeMillis() + 30_000L)
+            lockStore.savePinRetryState(
+                failures = 0,
+                retryAtMillis = System.currentTimeMillis() + 30_000L,
+                useCommit = true
+            )
         } else {
-            edit.putInt(KEY_PIN_FAILURES, failures)
+            lockStore.savePinRetryState(failures = failures, retryAtMillis = 0L, useCommit = true)
         }
-        edit.commit()
         return false
+    }
+
+    private fun migrateLegacyLockSecretsIfPresent() {
+        val legacySalt = prefs.getString(KEY_LOCK_PIN_SALT, null)
+        val legacyHash = prefs.getString(KEY_LOCK_PIN_HASH, null)
+        if (!legacySalt.isNullOrBlank() && !legacyHash.isNullOrBlank()) {
+            val enabled = prefs.getBoolean(KEY_LOCK_ENABLED, false)
+            val bio = prefs.getBoolean(KEY_LOCK_BIOMETRIC, true)
+            val failures = prefs.getInt(KEY_PIN_FAILURES, 0)
+            val retryAt = prefs.getLong(KEY_PIN_RETRY_AT, 0L)
+            lockStore.saveCredentials(legacySalt, legacyHash, enabled, bio)
+            if (failures > 0 || retryAt > 0L) {
+                lockStore.savePinRetryState(failures, retryAt, useCommit = true)
+            }
+            prefs.edit()
+                .remove(KEY_LOCK_ENABLED)
+                .remove(KEY_LOCK_BIOMETRIC)
+                .remove(KEY_LOCK_PIN_SALT)
+                .remove(KEY_LOCK_PIN_HASH)
+                .remove(KEY_PIN_FAILURES)
+                .remove(KEY_PIN_RETRY_AT)
+                .commit()
+        }
     }
 
     fun saveProfile(profile: PhysiqueProfile, markOnboardingComplete: Boolean = true) {

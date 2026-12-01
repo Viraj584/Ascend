@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.ascend.workout.data.local.entity.ExerciseEntity
 import com.ascend.workout.data.local.entity.RoutineWithExercises
+import com.ascend.workout.data.local.entity.WorkoutSessionWithSets
 import com.ascend.workout.data.preferences.PhysiqueProfile
 import com.ascend.workout.data.preferences.UserPreferences
 import com.ascend.workout.data.repository.AscendRepository
@@ -18,6 +19,7 @@ import com.ascend.workout.domain.ai.ParsedRoutineDraft
 import com.ascend.workout.domain.model.BiologicalSex
 import com.ascend.workout.domain.model.Equipment
 import com.ascend.workout.domain.model.RoutineSource
+import com.ascend.workout.domain.model.SetType
 import com.ascend.workout.domain.model.WeightUnit
 import com.ascend.workout.domain.util.RoutineSorter
 import com.ascend.workout.domain.util.WorkoutMath
@@ -54,13 +56,27 @@ class RoutinesViewModel(
     )
     val aiConfig: StateFlow<AiPromptConfig> = _aiConfig.asStateFlow()
 
-    val generatedPrompt: StateFlow<String> = combine(_aiConfig, exercises) { config, exList ->
-        AiRoutineCodec.buildPrompt(config, exList)
-    }.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000),
-        AiRoutineCodec.buildPrompt(_aiConfig.value, emptyList())
-    )
+    private val completedSessions = repository.observeCompletedSessions()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val generatedPrompt: StateFlow<String> = combine(
+        _aiConfig,
+        exercises,
+        completedSessions,
+        preferences.settings
+    ) { config, exList, sessions, appSettings ->
+        val enrichedConfig = if (config.includeHistorySummary) {
+            config.copy(historySummary = buildFourWeekHistorySummary(sessions, appSettings.weightUnit))
+        } else {
+            config.copy(historySummary = "")
+        }
+        AiRoutineCodec.buildPrompt(enrichedConfig, exList)
+    }.flowOn(Dispatchers.Default)
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            AiRoutineCodec.buildPrompt(_aiConfig.value, emptyList())
+        )
 
     private val _rawJsonInput = MutableStateFlow("")
     val rawJsonInput: StateFlow<String> = _rawJsonInput.asStateFlow()
@@ -77,8 +93,47 @@ class RoutinesViewModel(
                 buildConfigFromProfile(profile, settings.weightUnit)
             }.collect { synced ->
                 _aiConfig.update { current ->
-                    synced.copy(sessionMinutes = current.sessionMinutes)
+                    synced.copy(
+                        sessionMinutes = current.sessionMinutes,
+                        includeHistorySummary = current.includeHistorySummary,
+                        historySummary = current.historySummary
+                    )
                 }
+            }
+        }
+    }
+
+    private fun buildFourWeekHistorySummary(
+        sessions: List<WorkoutSessionWithSets>,
+        unit: WeightUnit
+    ): String {
+        val cutoffMillis = System.currentTimeMillis() - (28L * 24L * 3600L * 1000L)
+        val recent = sessions.filter { (it.session.finishedAt ?: it.session.startedAt) >= cutoffMillis }
+        if (recent.isEmpty()) return "No completed workouts recorded in the last 4 weeks."
+
+        val totalVolumeKg = recent.sumOf { it.session.totalVolumeKg }
+        val workingSets = recent.flatMap { it.sets }.filter {
+            it.set.isCompleted && !it.set.isWarmup && it.set.setType != SetType.WARMUP && it.set.reps > 0
+        }
+        val rpeValues = workingSets.mapNotNull { it.set.rpe }
+        val avgRpe = if (rpeValues.isNotEmpty()) String.format(java.util.Locale.US, "%.1f", rpeValues.average()) else "N/A"
+        val topLifts = workingSets
+            .groupBy { it.exercise.name }
+            .entries
+            .sortedByDescending { it.value.size }
+            .take(5)
+            .joinToString("; ") { (name, list) ->
+                val best = list.maxWithOrNull(compareBy({ it.set.weightKg }, { it.set.reps }))?.set
+                if (best != null) {
+                    "$name best ${WorkoutMath.formatWeight(best.weightKg, unit)} x ${best.reps}"
+                } else {
+                    name
+                }
+            }
+        return buildString {
+            appendLine("- Sessions (28d): ${recent.size}, Total Working Volume: ${WorkoutMath.formatWeight(totalVolumeKg, unit)}, Avg Working RPE: $avgRpe")
+            if (topLifts.isNotBlank()) {
+                append("- Top Lifts: $topLifts")
             }
         }
     }
@@ -165,6 +220,8 @@ class RoutinesViewModel(
     fun updateAiDays(days: Int) = _aiConfig.update { it.copy(daysPerWeek = days.coerceIn(1, 7)) }
     fun updateAiDuration(minutes: Int) = _aiConfig.update { it.copy(sessionMinutes = minutes.coerceIn(20, 120)) }
     fun updateAiNotes(notes: String) = _aiConfig.update { it.copy(focusAndNotes = notes) }
+    fun toggleAiIncludeHistory(enabled: Boolean) =
+        _aiConfig.update { it.copy(includeHistorySummary = enabled) }
 
     fun toggleAiEquipment(equipment: Equipment) {
         _aiConfig.update { current ->

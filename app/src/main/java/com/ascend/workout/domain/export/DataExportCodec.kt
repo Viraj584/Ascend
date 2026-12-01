@@ -10,13 +10,19 @@ import kotlinx.serialization.json.Json
 
 @Serializable
 data class AscendBackupSnapshot(
-    val exportedAtMillis: Long,
-    val appVersion: String,
-    val exercises: List<ExportExercise>,
-    val routines: List<ExportRoutine>,
-    val workoutSessions: List<ExportSession>,
-    val bodyMetrics: List<ExportBodyMetric>
+    val schemaVersion: Int = DataExportCodec.CURRENT_SCHEMA_VERSION,
+    val exportedAtMillis: Long = System.currentTimeMillis(),
+    val appVersion: String = "",
+    val exercises: List<ExportExercise> = emptyList(),
+    val routines: List<ExportRoutine> = emptyList(),
+    val workoutSessions: List<ExportSession> = emptyList(),
+    val bodyMetrics: List<ExportBodyMetric> = emptyList()
 )
+
+sealed interface BackupDecodeResult {
+    data class Success(val snapshot: AscendBackupSnapshot) : BackupDecodeResult
+    data class Error(val message: String) : BackupDecodeResult
+}
 
 @Serializable
 data class ExportExercise(
@@ -83,7 +89,14 @@ data class ExportBodyMetric(
 )
 
 object DataExportCodec {
-    private val json = Json { prettyPrint = true }
+    const val CURRENT_SCHEMA_VERSION = 1
+
+    private val prettyJson = Json { prettyPrint = true }
+    private val lenientJson = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        coerceInputValues = true
+    }
 
     fun encodeSnapshot(
         appVersion: String,
@@ -93,6 +106,7 @@ object DataExportCodec {
         bodyMetrics: List<BodyMetricEntity>
     ): String {
         val snapshot = AscendBackupSnapshot(
+            schemaVersion = CURRENT_SCHEMA_VERSION,
             exportedAtMillis = System.currentTimeMillis(),
             appVersion = appVersion,
             exercises = exercises.map {
@@ -160,6 +174,84 @@ object DataExportCodec {
                 )
             }
         )
-        return json.encodeToString(snapshot)
+        return prettyJson.encodeToString(snapshot)
+    }
+
+    fun decodeAndValidate(rawJson: String): BackupDecodeResult {
+        val trimmed = rawJson.trim()
+        if (trimmed.isBlank()) {
+            return BackupDecodeResult.Error("Backup file is empty.")
+        }
+        val parsed = try {
+            lenientJson.decodeFromString<AscendBackupSnapshot>(trimmed)
+        } catch (e: Exception) {
+            return BackupDecodeResult.Error("Invalid Ascend backup JSON: ${e.localizedMessage ?: "parse error"}")
+        }
+        if (parsed.schemaVersion !in 1..CURRENT_SCHEMA_VERSION) {
+            return BackupDecodeResult.Error("Unsupported backup schema version: ${parsed.schemaVersion}.")
+        }
+        val validExercises = parsed.exercises
+            .filter { it.name.isNotBlank() }
+            .map { it.copy(name = it.name.trim()) }
+        val validRoutines = parsed.routines
+            .filter { it.name.isNotBlank() }
+            .map { routine ->
+                routine.copy(
+                    name = routine.name.trim(),
+                    exercises = routine.exercises.filter { it.exerciseName.isNotBlank() }.map { ex ->
+                        val minR = ex.targetRepMin.coerceIn(1, 100)
+                        ex.copy(
+                            exerciseName = ex.exerciseName.trim(),
+                            targetSets = ex.targetSets.coerceIn(1, 20),
+                            targetRepMin = minR,
+                            targetRepMax = ex.targetRepMax.coerceAtLeast(minR).coerceIn(1, 100),
+                            restSeconds = ex.restSeconds.coerceIn(15, 600),
+                            supersetGroup = ex.supersetGroup?.takeIf { it in 1..6 }
+                        )
+                    }
+                )
+            }
+        val validSessions = parsed.workoutSessions
+            .filter { it.name.isNotBlank() && it.startedAt > 0L }
+            .map { session ->
+                session.copy(
+                    name = session.name.trim(),
+                    totalVolumeKg = session.totalVolumeKg.coerceAtLeast(0.0),
+                    sets = session.sets.filter { it.exerciseName.isNotBlank() }.map { set ->
+                        set.copy(
+                            exerciseName = set.exerciseName.trim(),
+                            setNumber = set.setNumber.coerceAtLeast(1),
+                            weightKg = set.weightKg.coerceAtLeast(0.0),
+                            reps = set.reps.coerceAtLeast(0),
+                            rpe = set.rpe?.coerceIn(5.0f, 10.0f),
+                            supersetGroup = set.supersetGroup?.takeIf { it in 1..6 }
+                        )
+                    }
+                )
+            }
+        val validMetrics = parsed.bodyMetrics
+            .filter { it.recordedAt > 0L }
+            .map { metric ->
+                metric.copy(
+                    weightKg = metric.weightKg?.takeIf { it > 0.0 },
+                    bodyFatPercent = metric.bodyFatPercent?.takeIf { it in 1f..75f },
+                    waistCm = metric.waistCm?.takeIf { it > 0.0 },
+                    chestCm = metric.chestCm?.takeIf { it > 0.0 },
+                    armCm = metric.armCm?.takeIf { it > 0.0 },
+                    thighCm = metric.thighCm?.takeIf { it > 0.0 }
+                )
+            }
+        val totalItems = validExercises.size + validRoutines.size + validSessions.size + validMetrics.size
+        if (totalItems == 0) {
+            return BackupDecodeResult.Error("Backup contains no restorable exercises, routines, workouts, or body logs.")
+        }
+        return BackupDecodeResult.Success(
+            parsed.copy(
+                exercises = validExercises,
+                routines = validRoutines,
+                workoutSessions = validSessions,
+                bodyMetrics = validMetrics
+            )
+        )
     }
 }

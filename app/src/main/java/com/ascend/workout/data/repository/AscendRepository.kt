@@ -12,10 +12,12 @@ import com.ascend.workout.data.local.entity.WorkoutSessionEntity
 import com.ascend.workout.data.local.entity.WorkoutSessionWithSets
 import com.ascend.workout.data.local.entity.WorkoutSetEntity
 import com.ascend.workout.domain.ai.ParsedRoutineDraft
+import com.ascend.workout.domain.export.AscendBackupSnapshot
 import com.ascend.workout.domain.model.Equipment
 import com.ascend.workout.domain.model.MuscleGroup
 import com.ascend.workout.domain.model.RoutineSource
 import com.ascend.workout.domain.model.SetType
+import com.ascend.workout.domain.util.PrRecalculator
 import com.ascend.workout.domain.util.WarmupSetPlan
 import com.ascend.workout.domain.util.WorkoutMath
 import kotlinx.coroutines.flow.Flow
@@ -30,6 +32,13 @@ data class RoutineExerciseInput(
     val restSeconds: Int,
     val notes: String = "",
     val supersetGroup: Int? = null
+)
+
+data class BackupRestoreSummary(
+    val exercises: Int,
+    val routines: Int,
+    val sessions: Int,
+    val bodyMetrics: Int
 )
 
 class AscendRepository(private val db: AscendDatabase) {
@@ -441,7 +450,7 @@ class AscendRepository(private val db: AscendDatabase) {
         reps: Int,
         rpe: Float?,
         setType: SetType
-    ) {
+    ) = db.withTransaction {
         val updated = set.copy(
             weightKg = weightKg.coerceAtLeast(0.0),
             reps = reps.coerceAtLeast(0),
@@ -450,19 +459,36 @@ class AscendRepository(private val db: AscendDatabase) {
             setType = setType
         )
         workoutDao.updateSet(updated)
+        if (updated.isCompleted || set.isPr) {
+            recalculatePrFlagsForExerciseLocked(updated.exerciseId)
+        }
     }
 
     suspend fun toggleSetCompleted(set: WorkoutSetEntity): Boolean = db.withTransaction {
         val nowCompleted = !set.isCompleted
-        val isPr = if (nowCompleted && !set.isWarmup && set.weightKg > 0.0 && set.reps > 0) {
+        val isWarmup = set.isWarmup || set.setType == SetType.WARMUP
+        val exercise = exerciseDao.getById(set.exerciseId)
+        val latestBodyWeightKg = bodyMetricDao.getLatestWeightKg()
+        val effectiveLoad = if (exercise != null) {
+            WorkoutMath.effectiveLoadKg(set.weightKg, exercise.equipment, latestBodyWeightKg)
+        } else {
+            set.weightKg
+        }
+
+        val isPr = if (nowCompleted && !isWarmup && effectiveLoad > 0.0 && set.reps > 0) {
             val historical = workoutDao.getPreviousWorkingSetsForExercise(
                 exerciseId = set.exerciseId,
                 excludeSessionId = set.sessionId
             )
-            val bestHistorical1Rm = historical.maxOfOrNull {
-                WorkoutMath.estimatedOneRepMaxKg(it.weightKg, it.reps)
+            val bestHistorical1Rm = historical.maxOfOrNull { prev ->
+                val load = if (exercise != null) {
+                    WorkoutMath.effectiveLoadKg(prev.weightKg, exercise.equipment, latestBodyWeightKg)
+                } else {
+                    prev.weightKg
+                }
+                WorkoutMath.estimatedOneRepMaxKg(load, prev.reps, prev.rpe)
             } ?: 0.0
-            val current1Rm = WorkoutMath.estimatedOneRepMaxKg(set.weightKg, set.reps)
+            val current1Rm = WorkoutMath.estimatedOneRepMaxKg(effectiveLoad, set.reps, set.rpe)
             historical.isNotEmpty() && current1Rm > bestHistorical1Rm + 0.01
         } else {
             false
@@ -475,16 +501,25 @@ class AscendRepository(private val db: AscendDatabase) {
                 isPr = isPr
             )
         )
+        if (!nowCompleted && set.isPr) {
+            recalculatePrFlagsForExerciseLocked(set.exerciseId)
+        }
         nowCompleted
     }
 
-    suspend fun deleteSet(setId: Long) {
+    suspend fun deleteSet(setId: Long) = db.withTransaction {
+        val existing = workoutDao.getSetById(setId) ?: return@withTransaction
         workoutDao.deleteSetById(setId)
+        if (existing.isPr || existing.isCompleted) {
+            recalculatePrFlagsForExerciseLocked(existing.exerciseId)
+        }
     }
 
-    suspend fun removeExerciseFromSession(sessionId: Long, exerciseId: Long, exerciseOrder: Int) {
-        workoutDao.deleteExerciseFromSession(sessionId, exerciseId, exerciseOrder)
-    }
+    suspend fun removeExerciseFromSession(sessionId: Long, exerciseId: Long, exerciseOrder: Int) =
+        db.withTransaction {
+            workoutDao.deleteExerciseFromSession(sessionId, exerciseId, exerciseOrder)
+            recalculatePrFlagsForExerciseLocked(exerciseId)
+        }
 
     suspend fun updateActiveSessionMeta(session: WorkoutSessionEntity, name: String, notes: String) {
         workoutDao.updateSession(
@@ -508,6 +543,9 @@ class AscendRepository(private val db: AscendDatabase) {
                 totalVolumeKg = completedVolume
             )
             workoutDao.updateSession(finished)
+            sessionWithSets.sets.map { it.exercise.id }.distinct().forEach { exId ->
+                recalculatePrFlagsForExerciseLocked(exId)
+            }
             finished
         }
 
@@ -515,8 +553,24 @@ class AscendRepository(private val db: AscendDatabase) {
         workoutDao.deleteSessionById(sessionId)
     }
 
-    suspend fun deleteCompletedSession(sessionId: Long) {
+    suspend fun deleteCompletedSession(sessionId: Long) = db.withTransaction {
+        val affectedExerciseIds = workoutDao.getExerciseIdsForSession(sessionId)
         workoutDao.deleteSessionById(sessionId)
+        affectedExerciseIds.forEach { exId ->
+            recalculatePrFlagsForExerciseLocked(exId)
+        }
+    }
+
+    private suspend fun recalculatePrFlagsForExerciseLocked(exerciseId: Long) {
+        val exercise = exerciseDao.getById(exerciseId) ?: return
+        val latestBodyWeightKg = bodyMetricDao.getLatestWeightKg()
+        val orderedSets = workoutDao.getSetsForExerciseChronological(exerciseId)
+        val updates = PrRecalculator.computeUpdatedPrSets(
+            chronologicalSets = orderedSets,
+            equipment = exercise.equipment,
+            latestBodyWeightKg = latestBodyWeightKg
+        )
+        updates.forEach { workoutDao.updateSet(it) }
     }
 
     fun observeBodyMetrics(): Flow<List<BodyMetricEntity>> = bodyMetricDao.observeAll()
@@ -563,5 +617,183 @@ class AscendRepository(private val db: AscendDatabase) {
                 )
             )
         }
+    }
+
+    suspend fun restoreBackupSnapshot(
+        snapshot: AscendBackupSnapshot,
+        replaceAll: Boolean
+    ): BackupRestoreSummary = db.withTransaction {
+        if (replaceAll) {
+            workoutDao.deleteAllSessions()
+            routineDao.deleteAllRoutines()
+            bodyMetricDao.deleteAll()
+            exerciseDao.deleteAll()
+        }
+
+        val exercisesByKey = exerciseDao.getAllOnce()
+            .associateBy { it.name.trim().lowercase() }
+            .toMutableMap()
+        var insertedExercises = 0
+
+        snapshot.exercises.forEach { ex ->
+            val key = ex.name.trim().lowercase()
+            if (key.isNotBlank() && key !in exercisesByKey) {
+                val entity = ExerciseEntity(
+                    name = ex.name.trim(),
+                    muscleGroup = MuscleGroup.fromFlexible(ex.muscleGroup),
+                    equipment = Equipment.fromFlexible(ex.equipment),
+                    isCustom = ex.isCustom
+                )
+                val newId = exerciseDao.insert(entity)
+                exercisesByKey[key] = entity.copy(id = newId)
+                insertedExercises++
+            }
+        }
+
+        suspend fun resolveOrCreateExerciseId(name: String): Long {
+            val trimmed = name.trim()
+            val key = trimmed.lowercase()
+            exercisesByKey[key]?.let { return it.id }
+            val created = ExerciseEntity(
+                name = trimmed,
+                muscleGroup = MuscleGroup.FULL_BODY,
+                equipment = Equipment.OTHER,
+                isCustom = true
+            )
+            val newId = exerciseDao.insert(created)
+            exercisesByKey[key] = created.copy(id = newId)
+            insertedExercises++
+            return newId
+        }
+
+        val existingRoutines = routineDao.getRoutinesOnce()
+            .map { it.routine.name.trim().lowercase() to it.routine.splitTag.trim().lowercase() }
+            .toMutableSet()
+        var insertedRoutines = 0
+        val baseTime = System.currentTimeMillis()
+
+        snapshot.routines.forEachIndexed { rIdx, r ->
+            val routineKey = r.name.trim().lowercase() to r.splitTag.trim().lowercase()
+            if (!replaceAll && routineKey in existingRoutines) {
+                return@forEachIndexed
+            }
+            val routineId = routineDao.insertRoutine(
+                RoutineTemplateEntity(
+                    name = r.name.trim(),
+                    description = r.description.trim(),
+                    splitTag = r.splitTag.trim().ifBlank { "Custom" },
+                    source = RoutineSource.entries.firstOrNull { it.name == r.source } ?: RoutineSource.MANUAL,
+                    createdAt = baseTime + rIdx,
+                    updatedAt = baseTime + rIdx
+                )
+            )
+            val routineExercises = r.exercises.mapIndexed { idx, re ->
+                val exId = resolveOrCreateExerciseId(re.exerciseName)
+                RoutineExerciseEntity(
+                    routineId = routineId,
+                    exerciseId = exId,
+                    orderIndex = idx,
+                    targetSets = re.targetSets,
+                    targetRepMin = re.targetRepMin,
+                    targetRepMax = re.targetRepMax,
+                    restSeconds = re.restSeconds,
+                    supersetGroup = re.supersetGroup
+                )
+            }
+            if (routineExercises.isNotEmpty()) {
+                routineDao.insertRoutineExercises(routineExercises)
+            }
+            existingRoutines.add(routineKey)
+            insertedRoutines++
+        }
+
+        val existingMetrics = bodyMetricDao.getAllOnce().map { it.recordedAt }.toMutableList()
+        var insertedMetrics = 0
+        snapshot.bodyMetrics.forEach { m ->
+            val isDuplicate = !replaceAll && existingMetrics.any { kotlin.math.abs(it - m.recordedAt) <= 1000L }
+            if (!isDuplicate) {
+                bodyMetricDao.insert(
+                    BodyMetricEntity(
+                        recordedAt = m.recordedAt,
+                        weightKg = m.weightKg,
+                        bodyFatPercent = m.bodyFatPercent,
+                        waistCm = m.waistCm,
+                        chestCm = m.chestCm,
+                        armCm = m.armCm,
+                        thighCm = m.thighCm,
+                        notes = m.notes.trim()
+                    )
+                )
+                existingMetrics.add(m.recordedAt)
+                insertedMetrics++
+            }
+        }
+
+        val existingSessions = workoutDao.getCompletedSessionsOnce()
+            .map { it.session.startedAt to it.session.name.trim().lowercase() }
+            .toMutableSet()
+        var insertedSessions = 0
+        val affectedExerciseIds = mutableSetOf<Long>()
+
+        snapshot.workoutSessions.forEach { s ->
+            val sessionKey = s.startedAt to s.name.trim().lowercase()
+            if (!replaceAll && sessionKey in existingSessions) {
+                return@forEach
+            }
+            val sessionId = workoutDao.insertSession(
+                WorkoutSessionEntity(
+                    routineId = null,
+                    name = s.name.trim(),
+                    startedAt = s.startedAt,
+                    finishedAt = s.finishedAt ?: s.startedAt,
+                    notes = s.notes.trim(),
+                    totalVolumeKg = s.totalVolumeKg
+                )
+            )
+            var currentOrder = -1
+            var lastExerciseName = ""
+            val sets = s.sets.map { st ->
+                val normalized = st.exerciseName.trim()
+                if (!normalized.equals(lastExerciseName, ignoreCase = true)) {
+                    currentOrder++
+                    lastExerciseName = normalized
+                }
+                val exId = resolveOrCreateExerciseId(normalized)
+                affectedExerciseIds.add(exId)
+                val parsedType = SetType.fromRaw(st.setType)
+                val isWarmup = st.isWarmup || parsedType == SetType.WARMUP
+                WorkoutSetEntity(
+                    sessionId = sessionId,
+                    exerciseId = exId,
+                    exerciseOrder = currentOrder,
+                    setNumber = st.setNumber,
+                    weightKg = st.weightKg,
+                    reps = st.reps,
+                    rpe = st.rpe,
+                    isWarmup = isWarmup,
+                    isCompleted = st.isCompleted,
+                    completedAt = if (st.isCompleted) (s.finishedAt ?: s.startedAt) else null,
+                    isPr = st.isPr,
+                    setType = if (isWarmup) SetType.WARMUP else parsedType,
+                    supersetGroup = st.supersetGroup
+                )
+            }
+            if (sets.isNotEmpty()) {
+                workoutDao.insertSets(sets)
+            }
+            existingSessions.add(sessionKey)
+            insertedSessions++
+        }
+
+        affectedExerciseIds.forEach { exId ->
+            recalculatePrFlagsForExerciseLocked(exId)
+        }
+
+        BackupRestoreSummary(
+            exercises = insertedExercises,
+            routines = insertedRoutines,
+            sessions = insertedSessions,
+            bodyMetrics = insertedMetrics
+        )
     }
 }

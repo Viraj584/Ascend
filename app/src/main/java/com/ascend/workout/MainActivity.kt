@@ -8,6 +8,7 @@ import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import android.service.quicksettings.TileService
+import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -42,6 +43,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -103,6 +107,15 @@ class MainActivity : FragmentActivity() {
             val isLocked by appContainer.appLockManager.isLocked.collectAsStateWithLifecycle()
             val launchCommand by _launchCommand.collectAsStateWithLifecycle()
             val useDarkTheme = isAscendDarkTheme(settings.themeMode)
+
+            DisposableEffect(isLocked, settings.appLockEnabled) {
+                if (isLocked || settings.appLockEnabled) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+                onDispose {}
+            }
 
             LaunchedEffect(settings.appLockEnabled) {
                 AscendWorkoutWidget.refresh(applicationContext)
@@ -205,6 +218,17 @@ private fun AscendRootApp(
     val hasCompletedOnboarding by progressVm.hasCompletedOnboarding.collectAsStateWithLifecycle()
     val startRoute = remember {
         if (hasCompletedOnboarding) TopTab.Workout.route else ROUTE_ONBOARDING
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, workoutVm) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                workoutVm.flushPendingUpdatesAsync()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     var showSettings by remember { mutableStateOf(false) }

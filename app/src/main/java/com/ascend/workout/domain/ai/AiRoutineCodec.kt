@@ -22,7 +22,9 @@ data class AiPromptConfig(
         Equipment.BODYWEIGHT
     ),
     val focusAndNotes: String = "",
-    val physiqueSummary: String = ""
+    val physiqueSummary: String = "",
+    val includeHistorySummary: Boolean = false,
+    val historySummary: String = ""
 )
 
 @Serializable
@@ -120,6 +122,11 @@ object AiRoutineCodec {
             appendLine("- Target Session Duration: ~${config.sessionMinutes} minutes")
             appendLine("- Available Equipment: $equipmentList")
             appendLine("- Focus / Preferences / Constraints: $notesLine")
+            if (config.includeHistorySummary && config.historySummary.isNotBlank()) {
+                appendLine()
+                appendLine("RECENT 4-WEEK TRAINING HISTORY (use for mesocycle/deload adjustments):")
+                appendLine(config.historySummary.trim())
+            }
             appendLine()
             appendLine("OUTPUT RULES (CRITICAL):")
             appendLine("1. Reply with ONLY valid JSON matching the schema below. Do not include any markdown commentary before or after the JSON.")
@@ -198,7 +205,13 @@ object AiRoutineCodec {
             return AiParseResult.Error("No routines found in the JSON \"routines\" array.")
         }
 
-        val existingByName = existingExercises.associateBy { normalizeName(it.name) }
+        val existingByName = buildMap<String, ExerciseEntity> {
+            existingExercises.forEach { ex ->
+                put(normalizeName(ex.name), ex)
+                val singular = singularizeName(normalizeName(ex.name))
+                if (singular.isNotBlank()) putIfAbsent(singular, ex)
+            }
+        }
         val warnings = mutableListOf<String>()
         val drafts = mutableListOf<ParsedRoutineDraft>()
 
@@ -210,7 +223,17 @@ object AiRoutineCodec {
                     warnings.add("Skipped an unnamed exercise in \"$routineName\".")
                     return@mapNotNull null
                 }
-                val matched = existingByName[normalizeName(exName)]
+                val key = normalizeName(exName)
+                val matched = existingByName[key] ?: existingByName[singularizeName(key)]
+                if (exDto.sets <= 0) {
+                    warnings.add("Adjusted sets for \"$exName\" in \"$routineName\" from ${exDto.sets} to 1.")
+                }
+                if (exDto.repMin <= 0) {
+                    warnings.add("Adjusted min reps for \"$exName\" in \"$routineName\" from ${exDto.repMin} to 1.")
+                }
+                if (exDto.repMax > 0 && exDto.repMin > exDto.repMax) {
+                    warnings.add("Adjusted inverted rep range (${exDto.repMin}-${exDto.repMax}) for \"$exName\" in \"$routineName\".")
+                }
                 val repMin = exDto.repMin.coerceIn(1, 100)
                 val repMax = exDto.repMax.coerceAtLeast(repMin).coerceIn(1, 100)
                 ParsedExerciseDraft(
@@ -280,5 +303,23 @@ object AiRoutineCodec {
     }
 
     private fun normalizeName(name: String): String =
-        name.trim().lowercase().replace(Regex("\\s+"), " ")
+        name.trim()
+            .lowercase()
+            .replace(Regex("['’`\".,()]"), "")
+            .replace(Regex("[-_/]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    private fun singularizeName(normalized: String): String {
+        val protected = setOf("press", "bench", "triceps", "biceps", "calves", "raises", "abs", "cross", "bus")
+        return normalized.split(" ").joinToString(" ") { token ->
+            when {
+                token.length <= 2 || token in protected -> token
+                token.endsWith("ies") && token.length > 4 -> token.dropLast(3) + "y"
+                token.endsWith("ses") || token.endsWith("xes") || token.endsWith("ches") || token.endsWith("shes") -> token.dropLast(2)
+                token.endsWith("s") && !token.endsWith("ss") -> token.dropLast(1)
+                else -> token
+            }
+        }
+    }
 }

@@ -19,6 +19,7 @@ import com.ascend.workout.domain.model.TimerMode
 import com.ascend.workout.domain.overload.OverloadAdvisor
 import com.ascend.workout.domain.overload.OverloadSuggestion
 import com.ascend.workout.domain.util.RoutineSorter
+import com.ascend.workout.domain.util.WarmupGenerator
 import com.ascend.workout.domain.util.WarmupSetPlan
 import com.ascend.workout.domain.util.WorkoutMath
 import com.ascend.workout.health.HealthConnectSyncManager
@@ -28,6 +29,7 @@ import com.ascend.workout.timer.WorkoutTimerManager
 import com.ascend.workout.widget.AscendWorkoutWidget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -125,11 +127,26 @@ class WorkoutViewModel(
     private val _lastSummary = MutableStateFlow<FinishedWorkoutSummary?>(null)
     val lastSummary: StateFlow<FinishedWorkoutSummary?> = _lastSummary.asStateFlow()
 
+    private val _isRecoveredSession = MutableStateFlow(false)
+    val isRecoveredSession: StateFlow<Boolean> = _isRecoveredSession.asStateFlow()
+
     private val pendingUpdates = ConcurrentHashMap<Long, PendingSetUpdate>()
     private val debounceJobs = ConcurrentHashMap<Long, Job>()
     private var cachedHintsSessionId: Long? = null
+    private var initialRecoveryEvaluated = false
 
     init {
+        viewModelScope.launch {
+            val existingAtStart = withContext(Dispatchers.IO) {
+                repository.getActiveSessionOnce()
+            }
+            if (!initialRecoveryEvaluated) {
+                initialRecoveryEvaluated = true
+                if (existingAtStart != null) {
+                    _isRecoveredSession.value = true
+                }
+            }
+        }
         viewModelScope.launch {
             activeSession
                 .map { session ->
@@ -166,6 +183,8 @@ class WorkoutViewModel(
     }
 
     fun startEmptyWorkout(name: String = "Quick Workout") {
+        initialRecoveryEvaluated = true
+        _isRecoveredSession.value = false
         viewModelScope.launch {
             repository.startEmptyWorkout(name)
             refreshSystemSurfaces()
@@ -173,10 +192,41 @@ class WorkoutViewModel(
     }
 
     fun startFromRoutine(routineId: Long) {
+        initialRecoveryEvaluated = true
+        _isRecoveredSession.value = false
         viewModelScope.launch {
             repository.startWorkoutFromRoutine(routineId)
             refreshSystemSurfaces()
         }
+    }
+
+    fun dismissRecoveryBanner() {
+        _isRecoveredSession.value = false
+    }
+
+    fun flushPendingUpdatesAsync() {
+        if (pendingUpdates.isEmpty()) return
+        viewModelScope.launch(NonCancellable) {
+            flushAllPendingSetUpdates()
+        }
+    }
+
+    fun quickGenerateWarmups(exercise: ExerciseEntity, exerciseOrder: Int): Boolean {
+        val current = activeSession.value ?: return false
+        val exerciseSets = current.sets.filter {
+            it.exercise.id == exercise.id && it.set.exerciseOrder == exerciseOrder
+        }
+        val workingWeightKg = exerciseSets
+            .firstOrNull { !it.set.isWarmup && it.set.setType != SetType.WARMUP && it.set.weightKg > 0.0 }
+            ?.set?.weightKg
+            ?: overloadSuggestions.value[exercise.id]?.suggestedWeightKg?.takeIf { it > 0.0 }
+            ?: previousHints.value[exercise.id]?.maxOfOrNull { it.weightKg }?.takeIf { it > 0.0 }
+            ?: return false
+
+        val plans = WarmupGenerator.generate(workingWeightKg, settings.value.weightUnit)
+        if (plans.isEmpty()) return false
+        insertWarmupSets(exercise.id, exerciseOrder, plans)
+        return true
     }
 
     fun addExercise(exerciseId: Long) {

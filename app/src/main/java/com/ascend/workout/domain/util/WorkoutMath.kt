@@ -1,13 +1,16 @@
 package com.ascend.workout.domain.util
 
 import com.ascend.workout.domain.model.BiologicalSex
+import com.ascend.workout.domain.model.Equipment
 import com.ascend.workout.domain.model.WeightUnit
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 object WorkoutMath {
     private const val LBS_PER_KG = 2.20462262185
     private const val CM_PER_INCH = 2.54
+    private const val MAX_EPLEY_REPS = 15
 
     fun kgToLbs(kg: Double): Double = kg * LBS_PER_KG
 
@@ -23,18 +26,44 @@ object WorkoutMath {
         WeightUnit.LBS -> lbsToKg(displayValue)
     }
 
-    fun formatWeightNumber(kg: Double, unit: WeightUnit): String {
-        val value = toDisplayWeight(kg, unit)
-        val rounded = (value * 10.0).roundToInt() / 10.0
-        return if (rounded % 1.0 == 0.0) {
-            rounded.toInt().toString()
+    fun snapDisplayWeight(displayValue: Double, unit: WeightUnit): Double {
+        if (displayValue <= 0.0) return 0.0
+        val step = when (unit) {
+            WeightUnit.KG -> 0.25
+            WeightUnit.LBS -> 0.5
+        }
+        val nearestStep = (displayValue / step).roundToInt() * step
+        return if (abs(displayValue - nearestStep) <= step * 0.3) {
+            nearestStep
         } else {
-            String.format(Locale.US, "%.1f", rounded)
+            (displayValue * 10.0).roundToInt() / 10.0
+        }
+    }
+
+    fun formatWeightNumber(kg: Double, unit: WeightUnit): String {
+        val snapped = snapDisplayWeight(toDisplayWeight(kg, unit), unit)
+        return when {
+            snapped % 1.0 == 0.0 -> snapped.toInt().toString()
+            (snapped * 10.0) % 1.0 == 0.0 -> String.format(Locale.US, "%.1f", snapped)
+            else -> String.format(Locale.US, "%.2f", snapped).trimEnd('0').trimEnd('.')
         }
     }
 
     fun formatWeight(kg: Double, unit: WeightUnit): String =
         "${formatWeightNumber(kg, unit)} ${unit.label}"
+
+    fun effectiveLoadKg(
+        loggedWeightKg: Double,
+        equipment: Equipment,
+        latestBodyWeightKg: Double?
+    ): Double {
+        val added = loggedWeightKg.coerceAtLeast(0.0)
+        return if (equipment == Equipment.BODYWEIGHT) {
+            (latestBodyWeightKg?.takeIf { it > 0.0 } ?: 0.0) + added
+        } else {
+            added
+        }
+    }
 
     fun cmToInches(cm: Double): Double = cm / CM_PER_INCH
 
@@ -57,12 +86,15 @@ object WorkoutMath {
     }
 
     /**
-     * Epley estimated 1RM formula in kg.
+     * Epley estimated 1RM formula in kg, capped for high-rep sets and optionally adjusted for RPE/RIR.
      */
-    fun estimatedOneRepMaxKg(weightKg: Double, reps: Int): Double {
+    @JvmOverloads
+    fun estimatedOneRepMaxKg(weightKg: Double, reps: Int, rpe: Float? = null): Double {
         if (weightKg <= 0.0 || reps <= 0) return 0.0
-        if (reps == 1) return weightKg
-        return weightKg * (1.0 + reps / 30.0)
+        val rir = rpe?.let { (10.0 - it.toDouble()).coerceIn(0.0, 5.0) } ?: 0.0
+        if (reps == 1 && rir == 0.0) return weightKg
+        val effectiveReps = (reps + rir).coerceAtMost(MAX_EPLEY_REPS.toDouble())
+        return weightKg * (1.0 + effectiveReps / 30.0)
     }
 
     fun formatDurationSeconds(totalSeconds: Long): String {

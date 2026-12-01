@@ -116,4 +116,68 @@ class AiRoutineCodecTest {
         assertEquals(1, routine.exercises[0].supersetGroup)
         assertEquals(null, routine.exercises[1].supersetGroup)
     }
+
+    @Test
+    fun `parseAndValidate normalizes plural exercises, aliases, and invalid bounds`() {
+        val catalog = sampleCatalog + ExerciseEntity(
+            id = 3,
+            name = "Pull-Up",
+            muscleGroup = MuscleGroup.BACK,
+            equipment = Equipment.BODYWEIGHT
+        )
+        val raw = """
+            {
+              "schemaVersion": 1,
+              "routines": [
+                {
+                  "name": "Upper",
+                  "exercises": [
+                    {
+                      "name": "Pull-Ups",
+                      "muscleGroup": "UPPER_BACK",
+                      "equipment": "EZ_BAR",
+                      "sets": 0,
+                      "repMin": 12,
+                      "repMax": 8
+                    },
+                    {
+                      "name": "Hanging Leg Raises",
+                      "muscleGroup": "ABS",
+                      "equipment": "SMITH_MACHINE",
+                      "sets": 3,
+                      "repMin": 0,
+                      "repMax": 15
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        val result = AiRoutineCodec.parseAndValidate(raw, catalog) as AiParseResult.Success
+        val ex1 = result.routines[0].exercises[0]
+        val ex2 = result.routines[0].exercises[1]
+        assertEquals(3L, ex1.matchedExistingId)
+        assertEquals(1, ex1.targetSets)
+        assertEquals(12, ex1.targetRepMin)
+        assertEquals(12, ex1.targetRepMax)
+        assertEquals(MuscleGroup.CORE, ex2.muscleGroup)
+        assertEquals(Equipment.MACHINE, ex2.equipment)
+        assertEquals(1, ex2.targetRepMin)
+        assertTrue(result.warnings.isNotEmpty())
+        assertEquals(MuscleGroup.BACK, MuscleGroup.fromFlexible("UPPER_BACK"))
+        assertEquals(Equipment.BARBELL, Equipment.fromFlexible("EZ_BAR"))
+    }
+
+    @Test
+    fun `buildPrompt includes 4-week history summary when enabled`() {
+        val prompt = AiRoutineCodec.buildPrompt(
+            config = AiPromptConfig(
+                includeHistorySummary = true,
+                historySummary = "- Sessions (28d): 12, Avg Working RPE: 8.2"
+            ),
+            existingExercises = sampleCatalog
+        )
+        assertTrue(prompt.contains("RECENT 4-WEEK TRAINING HISTORY"))
+        assertTrue(prompt.contains("Sessions (28d): 12"))
+    }
 }
