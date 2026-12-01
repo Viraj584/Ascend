@@ -3,6 +3,7 @@ package com.ascend.workout.data.security
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import androidx.core.content.edit
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import java.util.Base64
@@ -52,50 +53,48 @@ class LockSecretsStore(context: Context) {
         saltBase64: String,
         hashBase64: String,
         appLockEnabled: Boolean,
-        biometricEnabled: Boolean
+        biometricEnabled: Boolean,
+        useCommit: Boolean = false
     ) {
-        prefs.edit()
-            .putBoolean(KEY_LOCK_ENABLED, appLockEnabled)
-            .putBoolean(KEY_LOCK_BIOMETRIC, biometricEnabled)
-            .putString(KEY_PIN_SALT_ENC, encryptString(saltBase64))
-            .putString(KEY_PIN_HASH_ENC, encryptString(hashBase64))
-            .apply()
+        prefs.edit(commit = useCommit) {
+            putBoolean(KEY_LOCK_ENABLED, appLockEnabled)
+            putBoolean(KEY_LOCK_BIOMETRIC, biometricEnabled)
+            putString(KEY_PIN_SALT_ENC, encryptString(saltBase64))
+            putString(KEY_PIN_HASH_ENC, encryptString(hashBase64))
+        }
     }
 
     @Synchronized
     fun setBiometricEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_LOCK_BIOMETRIC, enabled).apply()
+        prefs.edit { putBoolean(KEY_LOCK_BIOMETRIC, enabled) }
     }
 
     @Synchronized
     fun savePinRetryState(failures: Int, retryAtMillis: Long, useCommit: Boolean = false) {
-        val editor = prefs.edit()
-        if (failures > 0) {
-            editor.putString(KEY_PIN_FAILURES_ENC, encryptString(failures.toString()))
-        } else {
-            editor.remove(KEY_PIN_FAILURES_ENC)
-        }
-        if (retryAtMillis > 0L) {
-            editor.putString(KEY_PIN_RETRY_AT_ENC, encryptString(retryAtMillis.toString()))
-        } else {
-            editor.remove(KEY_PIN_RETRY_AT_ENC)
-        }
-        if (useCommit) {
-            editor.commit()
-        } else {
-            editor.apply()
+        // Synchronous commit preserves failed-attempt counts and cooldown deadlines across immediate process death.
+        prefs.edit(commit = useCommit) {
+            if (failures > 0) {
+                putString(KEY_PIN_FAILURES_ENC, encryptString(failures.toString()))
+            } else {
+                remove(KEY_PIN_FAILURES_ENC)
+            }
+            if (retryAtMillis > 0L) {
+                putString(KEY_PIN_RETRY_AT_ENC, encryptString(retryAtMillis.toString()))
+            } else {
+                remove(KEY_PIN_RETRY_AT_ENC)
+            }
         }
     }
 
     @Synchronized
     fun clearAll() {
-        prefs.edit()
-            .putBoolean(KEY_LOCK_ENABLED, false)
-            .remove(KEY_PIN_SALT_ENC)
-            .remove(KEY_PIN_HASH_ENC)
-            .remove(KEY_PIN_FAILURES_ENC)
-            .remove(KEY_PIN_RETRY_AT_ENC)
-            .apply()
+        prefs.edit {
+            putBoolean(KEY_LOCK_ENABLED, false)
+            remove(KEY_PIN_SALT_ENC)
+            remove(KEY_PIN_HASH_ENC)
+            remove(KEY_PIN_FAILURES_ENC)
+            remove(KEY_PIN_RETRY_AT_ENC)
+        }
     }
 
     private fun getOrCreateSecretKey(): SecretKey {

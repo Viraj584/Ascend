@@ -2,6 +2,7 @@ package com.ascend.workout.data.preferences
 
 import android.content.Context
 import android.os.Build
+import androidx.core.content.edit
 import com.ascend.workout.data.security.LockSecretsStore
 import com.ascend.workout.domain.model.AppThemeMode
 import com.ascend.workout.domain.model.BiologicalSex
@@ -88,7 +89,7 @@ class UserPreferences(context: Context) {
             storedBlockStart
         } else {
             val now = System.currentTimeMillis()
-            prefs.edit().putLong(KEY_MESOCYCLE_START, now).apply()
+            prefs.edit { putLong(KEY_MESOCYCLE_START, now) }
             now
         }
 
@@ -156,56 +157,56 @@ class UserPreferences(context: Context) {
     }
 
     fun setWeightUnit(unit: WeightUnit) {
-        prefs.edit().putString(KEY_WEIGHT_UNIT, unit.name).apply()
+        prefs.edit { putString(KEY_WEIGHT_UNIT, unit.name) }
         _settings.update { it.copy(weightUnit = unit) }
     }
 
     fun setDefaultRestSeconds(seconds: Int) {
         val clamped = seconds.coerceIn(15, 600)
-        prefs.edit().putInt(KEY_DEFAULT_REST, clamped).apply()
+        prefs.edit { putInt(KEY_DEFAULT_REST, clamped) }
         _settings.update { it.copy(defaultRestSeconds = clamped) }
     }
 
     fun setTimerSoundEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_SOUND, enabled).apply()
+        prefs.edit { putBoolean(KEY_SOUND, enabled) }
         _settings.update { it.copy(timerSoundEnabled = enabled) }
     }
 
     fun setTimerVibrationEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_VIBRATION, enabled).apply()
+        prefs.edit { putBoolean(KEY_VIBRATION, enabled) }
         _settings.update { it.copy(timerVibrationEnabled = enabled) }
     }
 
     fun setDynamicColorEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_DYNAMIC_COLOR, enabled).apply()
+        prefs.edit { putBoolean(KEY_DYNAMIC_COLOR, enabled) }
         _settings.update { it.copy(dynamicColorEnabled = enabled) }
     }
 
     fun setThemeMode(mode: AppThemeMode) {
-        prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
+        prefs.edit { putString(KEY_THEME_MODE, mode.name) }
         _settings.update { it.copy(themeMode = mode) }
     }
 
     fun setHealthConnectAutoSync(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_HEALTH_AUTO_SYNC, enabled).apply()
+        prefs.edit { putBoolean(KEY_HEALTH_AUTO_SYNC, enabled) }
         _settings.update { it.copy(healthConnectAutoSync = enabled) }
     }
 
     fun setLastHealthSyncAt(timestampMillis: Long) {
-        prefs.edit().putLong(KEY_LAST_HEALTH_SYNC, timestampMillis).apply()
+        prefs.edit { putLong(KEY_LAST_HEALTH_SYNC, timestampMillis) }
         _settings.update { it.copy(lastHealthSyncAtMillis = timestampMillis) }
     }
 
     fun setDeloadModeEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_DELOAD_MODE, enabled).apply()
+        prefs.edit { putBoolean(KEY_DELOAD_MODE, enabled) }
         _settings.update { it.copy(deloadModeEnabled = enabled) }
     }
 
     fun resetMesocycleBlock(startMillis: Long = System.currentTimeMillis()) {
-        prefs.edit()
-            .putLong(KEY_MESOCYCLE_START, startMillis)
-            .putBoolean(KEY_DELOAD_MODE, false)
-            .apply()
+        prefs.edit {
+            putLong(KEY_MESOCYCLE_START, startMillis)
+            putBoolean(KEY_DELOAD_MODE, false)
+        }
         _settings.update {
             it.copy(
                 mesocycleBlockStartMillis = startMillis,
@@ -299,23 +300,24 @@ class UserPreferences(context: Context) {
             val bio = prefs.getBoolean(KEY_LOCK_BIOMETRIC, true)
             val failures = prefs.getInt(KEY_PIN_FAILURES, 0)
             val retryAt = prefs.getLong(KEY_PIN_RETRY_AT, 0L)
-            lockStore.saveCredentials(legacySalt, legacyHash, enabled, bio)
+            lockStore.saveCredentials(legacySalt, legacyHash, enabled, bio, useCommit = true)
             if (failures > 0 || retryAt > 0L) {
                 lockStore.savePinRetryState(failures, retryAt, useCommit = true)
             }
-            prefs.edit()
-                .remove(KEY_LOCK_ENABLED)
-                .remove(KEY_LOCK_BIOMETRIC)
-                .remove(KEY_LOCK_PIN_SALT)
-                .remove(KEY_LOCK_PIN_HASH)
-                .remove(KEY_PIN_FAILURES)
-                .remove(KEY_PIN_RETRY_AT)
-                .commit()
+            // Synchronous commit guarantees plaintext legacy lock keys are removed before app startup continues.
+            prefs.edit(commit = true) {
+                remove(KEY_LOCK_ENABLED)
+                remove(KEY_LOCK_BIOMETRIC)
+                remove(KEY_LOCK_PIN_SALT)
+                remove(KEY_LOCK_PIN_HASH)
+                remove(KEY_PIN_FAILURES)
+                remove(KEY_PIN_RETRY_AT)
+            }
         }
     }
 
     fun saveProfile(profile: PhysiqueProfile, markOnboardingComplete: Boolean = true) {
-        prefs.edit().apply {
+        prefs.edit {
             if (profile.weightKg != null && profile.weightKg > 0.0) {
                 putFloat(KEY_PROFILE_WEIGHT_KG, profile.weightKg.toFloat())
             } else {
@@ -340,7 +342,7 @@ class UserPreferences(context: Context) {
             if (markOnboardingComplete) {
                 putBoolean(KEY_ONBOARDING_DONE, true)
             }
-        }.apply()
+        }
         _profile.value = profile
         if (markOnboardingComplete) {
             _hasCompletedOnboarding.value = true
@@ -348,7 +350,7 @@ class UserPreferences(context: Context) {
     }
 
     fun skipOnboarding() {
-        prefs.edit().putBoolean(KEY_ONBOARDING_DONE, true).apply()
+        prefs.edit { putBoolean(KEY_ONBOARDING_DONE, true) }
         _hasCompletedOnboarding.value = true
     }
 

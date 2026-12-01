@@ -2,7 +2,7 @@
 
 **Ascend** (`com.ascend.workout`) is a 100% offline-first Native Android gym workout tracker built with **Kotlin**, **Jetpack Compose (Material 3)**, **Room**, and **Kotlinx Serialization**. Designed around a minimal, warm-charcoal Material You dark UI, it pairs zero-friction set logging with an **AI Prompt → JSON Routine Importer** so you can generate custom splits with any external LLM without accounts, subscriptions, or network permissions.
 
-Ascend 1.3.0 adds in-session exercise swaps and reordering, timed holds, cardio distance and duration, and widget set completion. Progress now shows weekly consistency, muscle recovery estimates, and records for reps and volume. Install the signed APK on Android 9 or newer to update an existing release installation. [Download Ascend 1.3.0](https://github.com/rushabhp-droid/Ascend/releases/download/v1.3.0/Ascend-1.3.0.apk) · [Changelog](CHANGELOG.md)
+Ascend 1.3.1 adds themed launcher icons and updates widget sizing for Android 12 and newer. Install the signed APK on Android 9 or newer to update an existing release installation. [Download Ascend 1.3.1](https://github.com/rushabhp-droid/Ascend/releases/download/v1.3.1/Ascend-1.3.1.apk) · [Changelog](CHANGELOG.md)
 
 ---
 
@@ -76,13 +76,13 @@ Captured on an Android 17 emulator using the starter routines. Tap an image to v
 
 | Layer | Technology |
 | :--- | :--- |
-| **Language** | Kotlin `2.2.10` (AGP built-in Kotlin) |
-| **UI** | Jetpack Compose (Compose BOM `2025.05.00`), Material 3, Navigation Compose `2.8.4` |
+| **Language** | Kotlin `2.4.21` (AGP built-in Kotlin) |
+| **UI** | Jetpack Compose (Compose BOM `2026.08.00`), Material 3, Navigation Compose `2.10.2` |
 | **Database** | Room `2.8.5` (KSP `2.3.14`, exported schemas in `app/schemas/`) |
 | **Health Connect** | `androidx.health.connect:connect-client:1.1.0` |
-| **Home screen widget** | `androidx.glance:glance-appwidget:1.1.1` and `androidx.glance:glance-material3:1.1.1` |
-| **Serialization** | `kotlinx-serialization-json` `1.8.1` |
-| **Build System** | AGP `9.5.3`, Gradle `9.9.0`, Java `17` bytecode (`minSdk = 28`, `compileSdk = 37`, `targetSdk = 35`) |
+| **Home screen widget** | `androidx.glance:glance-appwidget:1.2.0` and `androidx.glance:glance-material3:1.2.0` |
+| **Serialization** | `kotlinx-serialization-json` `1.13.0` |
+| **Build System** | AGP `9.5.3`, Gradle `9.9.3`, Java `17` bytecode (`minSdk = 28`, `compileSdk = 37`, `targetSdk = 37`) |
 
 ---
 
@@ -183,7 +183,7 @@ Visual tokens and component guidelines are documented in [DESIGN.md](DESIGN.md) 
 ## Building & Running
 
 ### Android Studio
-1. Open the repository root in **Android Studio** (`2026.2.2+` / AGP `9.5.3`, Gradle `9.9.0`, `compileSdk = 37`, `minSdk = 28`).
+1. Open the repository root in **Android Studio** (`2026.2.2+` / AGP `9.5.3`, Gradle `9.9.3`, `compileSdk = 37`, `minSdk = 28`).
 2. Select the `app` run configuration and deploy to a device or emulator.
 
 ### CLI Build Script
@@ -206,7 +206,7 @@ Unit tests live under `app/src/test/java/com/ascend/workout/` (`WorkoutMathTest`
 ./gradlew testDebugUnitTest lintDebug
 ```
 
-Current verification: all 42 JVM tests pass with 0 failures, and `lintDebug` reports 0 errors with 41 advisory warnings (dependency/SDK versions, SharedPreferences suggestions, API 31 widget attributes, and launcher-icon/resource-qualifier recommendations). Instrumented migration tests require a device or emulator and are not part of this command.
+For 1.3.1, all 42 JVM tests passed. Android lint reported 0 errors and 1 warning about a newer Compose BOM. Instrumented migration tests were not rerun for this release.
 
 ---
 

@@ -4,8 +4,6 @@
     android:initialLayout="@layout/widget_ascend_placeholder"
     android:minWidth="180dp"
     android:minHeight="110dp"
-    android:targetCellWidth="3"
-    android:targetCellHeight="2"
     android:resizeMode="horizontal|vertical"
     android:updatePeriodMillis="0"
     android:widgetCategory="home_screen" />

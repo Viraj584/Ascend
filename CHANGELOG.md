@@ -10,6 +10,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Direct smartwatch sync.
 
+## [1.3.1] - 2026-12-01
+
+### Changed
+
+- Target Android 17 (API 37) and retain support for Android 9 (API 28). Update Gradle and the Kotlin and AndroidX dependencies.
+
+### Fixed
+
+- Supply monochrome launcher icons for themed home screens.
+- Declare the widget’s 3×2 grid size in Android 12+ resources and preserve its minimum dimensions on older launchers.
+- Use Kotlin preference editors and preserve synchronous writes for PIN retry state.
+
 ## [1.3.0] - 2026-12-01
 
 ### Added
@@ -124,7 +136,8 @@ Initial release (`versionCode = 1`). First public snapshot of the offline-first 
 ### Fixed
 - Nothing (initial release).
 
-[Unreleased]: https://github.com/rushabhp-droid/Ascend/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/rushabhp-droid/Ascend/compare/v1.3.1...HEAD
+[1.3.1]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.3.1
 [1.3.0]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.3.0
 [1.2.0]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.2.0
 [1.1.0]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.1.0
