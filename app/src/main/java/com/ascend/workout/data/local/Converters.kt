@@ -4,6 +4,7 @@ import androidx.room.TypeConverter
 import com.ascend.workout.domain.model.Equipment
 import com.ascend.workout.domain.model.MuscleGroup
 import com.ascend.workout.domain.model.RoutineSource
+import com.ascend.workout.domain.model.SetType
 
 class Converters {
     @TypeConverter
@@ -24,4 +25,10 @@ class Converters {
     @TypeConverter
     fun toRoutineSource(value: String): RoutineSource =
         RoutineSource.entries.firstOrNull { it.name == value } ?: RoutineSource.MANUAL
+
+    @TypeConverter
+    fun fromSetType(value: SetType): String = value.name
+
+    @TypeConverter
+    fun toSetType(value: String?): SetType = SetType.fromRaw(value)
 }

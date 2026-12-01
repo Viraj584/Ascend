@@ -2,6 +2,7 @@ package com.ascend.workout.ui.screens
 
 import android.content.Intent
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,6 +18,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Sync
+import androidx.health.connect.client.PermissionController
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -30,6 +33,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +51,7 @@ import com.ascend.workout.data.security.BiometricCapability
 import com.ascend.workout.domain.model.AppThemeMode
 import com.ascend.workout.domain.model.WeightUnit
 import com.ascend.workout.domain.security.PinHasher
+import com.ascend.workout.health.HealthConnectStatus
 import com.ascend.workout.ui.viewmodel.ProgressAndLibraryViewModel
 import kotlinx.coroutines.launch
 
@@ -56,9 +61,23 @@ fun SettingsSheetContent(
     onEditPhysiqueProfile: () -> Unit
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val healthStatus by viewModel.healthStatus.collectAsStateWithLifecycle()
+    val healthPermissionsGranted by viewModel.healthPermissionsGranted.collectAsStateWithLifecycle()
+    val healthSyncFeedback by viewModel.healthSyncFeedback.collectAsStateWithLifecycle()
+    val isHealthSyncing by viewModel.isHealthSyncing.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val activity = context as? FragmentActivity
     val scope = rememberCoroutineScope()
+
+    val healthPermissionLauncher = rememberLauncherForActivityResult(
+        contract = PermissionController.createRequestPermissionResultContract()
+    ) {
+        viewModel.refreshHealthConnectState()
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshHealthConnectState()
+    }
 
     val appLockManager = remember { viewModel.getAppLockManager() }
     val biometricCapability = remember(context) { appLockManager.getBiometricCapability(context) }
@@ -305,6 +324,79 @@ fun SettingsSheetContent(
                     Spacer(Modifier.width(8.dp))
                     Text("Change Backup PIN")
                 }
+            }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                "Health Connect & Smartwatch Sync",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            val statusLabel = when (healthStatus) {
+                HealthConnectStatus.AVAILABLE -> if (healthPermissionsGranted) {
+                    "Connected on-device — workouts & watch weights ready"
+                } else {
+                    "Available on-device (offline IPC, zero cloud upload)"
+                }
+                HealthConnectStatus.UPDATE_REQUIRED -> "Health Connect app needs update on this device"
+                HealthConnectStatus.UNAVAILABLE -> "Health Connect is unavailable on this device"
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Auto-sync Workouts & Weight")
+                    Text(
+                        statusLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = settings.healthConnectAutoSync,
+                    enabled = healthStatus == HealthConnectStatus.AVAILABLE,
+                    onCheckedChange = viewModel::setHealthConnectAutoSync
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (healthStatus == HealthConnectStatus.AVAILABLE && !healthPermissionsGranted) {
+                    FilledTonalButton(
+                        onClick = {
+                            healthPermissionLauncher.launch(viewModel.requiredHealthPermissions)
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Grant Access")
+                    }
+                }
+                OutlinedButton(
+                    onClick = viewModel::syncHealthConnectNow,
+                    enabled = healthStatus == HealthConnectStatus.AVAILABLE && !isHealthSyncing,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.Sync, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isHealthSyncing) "Syncing..." else "Sync Now")
+                }
+            }
+
+            healthSyncFeedback?.let { msg ->
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
         }
 

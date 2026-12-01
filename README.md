@@ -2,17 +2,17 @@
 
 **Ascend** (`com.ascend.workout`) is a 100% offline-first Native Android gym workout tracker built with **Kotlin**, **Jetpack Compose (Material 3)**, **Room**, and **Kotlinx Serialization**. Designed around a minimal, warm-charcoal Material You dark UI, it pairs zero-friction set logging with an **AI Prompt → JSON Routine Importer** so you can generate custom splits with any external LLM without accounts, subscriptions, or network permissions.
 
-Install the signed APK on Android 9 or newer. Version 1.0.1 updates the published 1.0.0 release in place and keeps your workout history. [Download Ascend 1.0.1](https://github.com/rushabhp-droid/Ascend/releases/download/v1.0.1/Ascend-1.0.1.apk)
+The Phase 2 features and screenshots below reflect the unreleased source build. See the [changelog](CHANGELOG.md) for the changes since 1.0.1. For the published release, install the signed APK on Android 9 or newer. Version 1.0.1 updates the published 1.0.0 release in place and keeps your workout history. [Download Ascend 1.0.1](https://github.com/rushabhp-droid/Ascend/releases/download/v1.0.1/Ascend-1.0.1.apk)
 
 ---
 
 ## Screenshots
 
-Tap a screenshot to view it at full resolution. The workout history and physique measurements are sample data.
+Captured from the current debug build on an Android 17 emulator using the starter routines. Tap an image to view it at full resolution.
 
-| Workout | Live workout & rest timer | Progress |
+| Workout | Live workout | Progress |
 | :---: | :---: | :---: |
-| [![Workout home with options to start an empty session or a Push/Pull/Legs routine](docs/screenshots/workout.webp)](docs/screenshots/workout.webp) | [![Bench press log with one set complete and the rest timer counting down](docs/screenshots/logger.webp)](docs/screenshots/logger.webp) | [![Progress dashboard with workout totals and a six-week training volume chart](docs/screenshots/progress.webp)](docs/screenshots/progress.webp) |
+| [![Workout home with options to start an empty session or a Push/Pull/Legs routine](docs/screenshots/workout.webp)](docs/screenshots/workout.webp) | [![Pull Day set logger with weight, reps, RPE, superset and drop-set controls](docs/screenshots/logger.webp)](docs/screenshots/logger.webp) | [![Progress dashboard before the first completed workout, with workout totals and a weekly volume chart placeholder](docs/screenshots/progress.webp)](docs/screenshots/progress.webp) |
 
 | Routine templates | AI Routine Builder | Exercise library |
 | :---: | :---: | :---: |
@@ -43,6 +43,19 @@ Tap a screenshot to view it at full resolution. The workout history and physique
 - Lifetime workout KPIs, weekly volume trend chart, inspectable session history, and a bodyweight/body-fat/circumference log.
 - System, Light, and Dark themes with optional Material You Dynamic Color on Android 12+.
 
+### Phase 2 workout tools
+
+- **Progressive Overload Advisor.** During a workout, Ascend uses prior completed sets, the target rep range and recorded RPE to suggest adding reps, increasing load or repeating a weight. Warm-ups are excluded. Bodyweight movements progress by reps.
+- **Plate Calculator & Warm-up Generator.** Choose a target and bar in kg or lb to see plates per side and the achievable load. Preview a ramp to the working weight and insert it into the exercise. Regenerating replaces pending warm-ups and keeps completed ones.
+- **Supersets and drop sets.** Assign exercises the same numbered group in a template or live workout. Add a drop set with an editable starting load of 80% of the preceding positive load, rounded to the nearest 0.5 kg.
+- **EMOM and circuit timers.** Set work duration and round count. EMOM repeats the work interval with no separate rest phase. Circuit mode supports a rest interval.
+
+### Health Connect and workout shortcuts
+
+- In Settings, grant Health Connect access to exercise sessions and body weight. Manual sync sends up to 40 completed sessions and 50 weight entries through on-device IPC. It reads external weights from the past 30 days and counts external sessions from the past 14 days. Watch data comes through apps that write to Health Connect. Optional auto-sync exports newly finished workouts and newly logged weights.
+- With App Lock off, the **home screen widget** and **Quick Settings tile** open your active workout or start the first routine in day order. If you have neither, they open Workout. The widget shows your session name and set progress. Ascend requests a widget refresh when you mark or unmark a set, add or delete a set, or insert warm-up sets.
+- With App Lock on, both shortcuts show a generic prompt to open Ascend and hide workout and routine details. Changing App Lock requests an update for both. If Ascend is locked when you tap a shortcut, the command waits until you unlock the app.
+
 ### App Lock & Backups
 
 - With App Lock enabled, unlock with your backup PIN or fingerprint. Five incorrect PIN submissions trigger a 30-second PIN cooldown. Restarting Ascend preserves the retry count and any active cooldown.
@@ -58,8 +71,10 @@ Tap a screenshot to view it at full resolution. The workout history and physique
 | **Language** | Kotlin `2.2.10` (AGP built-in Kotlin) |
 | **UI** | Jetpack Compose (Compose BOM `2024.10.01`), Material 3, Navigation Compose `2.8.4` |
 | **Database** | Room `2.8.5` (KSP `2.3.14`, exported schemas in `app/schemas/`) |
+| **Health Connect** | `androidx.health.connect:connect-client:1.1.0` |
+| **Home screen widget** | `androidx.glance:glance-appwidget:1.1.1` and `androidx.glance:glance-material3:1.1.1` |
 | **Serialization** | `kotlinx-serialization-json` `1.7.3` |
-| **Build System** | AGP `9.5.3`, Gradle `9.9.0`, Java `17` bytecode (`minSdk = 28`, `targetSdk = 35`) |
+| **Build System** | AGP `9.5.3`, Gradle `9.9.0`, Java `17` bytecode (`minSdk = 28`, `compileSdk = 37`, `targetSdk = 35`) |
 
 ---
 
@@ -94,7 +109,11 @@ app/src/main/java/com/ascend/workout/
     └── screens/                     # PhysiqueSetup, Workout, Routines, AiRoutine, Exercises, Progress, Settings
 ```
 
+Phase 2 lives in the existing `app` module. The workout sheets in `ui/components/WorkoutToolsSheets.kt` use `domain/util/PlateCalculator.kt`, `domain/util/WarmupGenerator.kt`, and the interval modes in `timer/WorkoutTimerManager.kt`. Progression logic lives in `domain/overload/OverloadAdvisor.kt`. Android integration entry points are `health/HealthConnectSyncManager.kt`, `widget/AscendWorkoutWidget.kt`, and `tile/AscendQuickTileService.kt`.
+
 ### Room Database Schema
+
+Room schema v2 retains all six tables. The registered `MIGRATION_1_2` adds nullable `supersetGroup` to routine exercises and workout sets. It adds `setType` to workout sets with default `WORKING` and marks existing warm-ups as `WARMUP`. Both exported schemas live under `app/schemas/`. AI routine JSON stays at version 1 and accepts an optional exercise-level `supersetGroup` from 1 through 6.
 
 - `exercises` — Built-in & custom movements (`muscleGroup`, `equipment`, `instructions`, `defaultRestSeconds`)
 - `routine_templates` & `routine_exercises` — Ordered routine templates with target sets, rep ranges, and rest durations
@@ -146,7 +165,7 @@ Visual tokens and component guidelines are documented in [DESIGN.md](DESIGN.md) 
 ## Building & Running
 
 ### Android Studio
-1. Open `/home/dihnald/VibeProjects/Ascend` in **Android Studio** (`2026.2.2+` / AGP `9.5.3`, Gradle `9.9.0`, `compileSdk = 35`, `minSdk = 28`).
+1. Open the repository root in **Android Studio** (`2026.2.2+` / AGP `9.5.3`, Gradle `9.9.0`, `compileSdk = 37`, `minSdk = 28`).
 2. Select the `app` run configuration and deploy to a device or emulator.
 
 ### CLI Build Script
@@ -163,21 +182,11 @@ Use `./build-apk.sh` (auto-discovers JDK `17`–`25` and the Android SDK, uses l
 The script signs local release APKs with this machine's debug key so they can update a debug installation signed on the same machine. GitHub release APKs use the project’s release signing key so Android can install updates over earlier published versions.
 
 ### Unit Tests
-Unit tests live under `app/src/test/java/com/ascend/workout/` (`WorkoutMathTest`, `AiRoutineCodecTest`):
+Unit tests live under `app/src/test/java/com/ascend/workout/` (`WorkoutMathTest`, `RoutineSorterTest`, `PinHasherTest`, `AiRoutineCodecTest`, `OverloadAdvisorTest`, and `PlateCalculatorAndWarmupTest`):
 
 ```bash
 gradle testDebugUnitTest
 ```
-
----
-
-## Phase 2 Roadmap
-
-1. Progressive overload suggestions (auto-weight/rep targets from recent RPE & rep ranges)
-2. Plate calculator & warm-up set generator
-3. Supersets, drop sets & circuit/EMOM timers
-4. Android Health Connect & smartwatch sync
-5. Home screen widget & Quick Settings tile
 
 ---
 

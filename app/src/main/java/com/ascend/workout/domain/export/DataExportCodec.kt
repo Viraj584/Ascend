@@ -42,7 +42,8 @@ data class ExportRoutineExercise(
     val targetSets: Int,
     val targetRepMin: Int,
     val targetRepMax: Int,
-    val restSeconds: Int
+    val restSeconds: Int,
+    val supersetGroup: Int? = null
 )
 
 @Serializable
@@ -64,7 +65,9 @@ data class ExportSet(
     val rpe: Float?,
     val isWarmup: Boolean,
     val isCompleted: Boolean,
-    val isPr: Boolean
+    val isPr: Boolean,
+    val setType: String = "WORKING",
+    val supersetGroup: Int? = null
 )
 
 @Serializable
@@ -113,7 +116,8 @@ object DataExportCodec {
                             targetSets = it.routineExercise.targetSets,
                             targetRepMin = it.routineExercise.targetRepMin,
                             targetRepMax = it.routineExercise.targetRepMax,
-                            restSeconds = it.routineExercise.restSeconds
+                            restSeconds = it.routineExercise.restSeconds,
+                            supersetGroup = it.routineExercise.supersetGroup
                         )
                     }
                 )
@@ -136,7 +140,9 @@ object DataExportCodec {
                                 rpe = it.set.rpe,
                                 isWarmup = it.set.isWarmup,
                                 isCompleted = it.set.isCompleted,
-                                isPr = it.set.isPr
+                                isPr = it.set.isPr,
+                                setType = it.set.setType.name,
+                                supersetGroup = it.set.supersetGroup
                             )
                         }
                 )

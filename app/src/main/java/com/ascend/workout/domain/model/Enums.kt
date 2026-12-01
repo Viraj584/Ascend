@@ -89,3 +89,20 @@ enum class AppThemeMode(val displayName: String) {
     LIGHT("Light"),
     DARK("Dark")
 }
+
+enum class SetType(val shortBadge: String, val displayName: String) {
+    WORKING("", "Working"),
+    WARMUP("W", "Warm-up"),
+    DROP_SET("D", "Drop Set");
+
+    companion object {
+        fun fromRaw(raw: String?): SetType =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: WORKING
+    }
+}
+
+enum class TimerMode(val displayName: String) {
+    REST("Rest"),
+    EMOM("EMOM"),
+    CIRCUIT("Circuit")
+}

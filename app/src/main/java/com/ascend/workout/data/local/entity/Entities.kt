@@ -1,5 +1,6 @@
 package com.ascend.workout.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
@@ -9,6 +10,7 @@ import androidx.room.Relation
 import com.ascend.workout.domain.model.Equipment
 import com.ascend.workout.domain.model.MuscleGroup
 import com.ascend.workout.domain.model.RoutineSource
+import com.ascend.workout.domain.model.SetType
 
 @Entity(
     tableName = "exercises",
@@ -62,7 +64,8 @@ data class RoutineExerciseEntity(
     val targetRepMin: Int = 8,
     val targetRepMax: Int = 12,
     val restSeconds: Int = 90,
-    val notes: String = ""
+    val notes: String = "",
+    val supersetGroup: Int? = null
 )
 
 data class RoutineExerciseWithDetails(
@@ -128,7 +131,10 @@ data class WorkoutSetEntity(
     val isWarmup: Boolean = false,
     val isCompleted: Boolean = false,
     val completedAt: Long? = null,
-    val isPr: Boolean = false
+    val isPr: Boolean = false,
+    @ColumnInfo(defaultValue = "WORKING")
+    val setType: SetType = SetType.WORKING,
+    val supersetGroup: Int? = null
 )
 
 data class WorkoutSetWithExercise(

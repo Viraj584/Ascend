@@ -429,6 +429,7 @@ private fun SessionDetailSheet(
     val grouped = remember(sessionWithSets.sets) {
         sessionWithSets.sets
             .groupBy { it.set.exerciseOrder to it.exercise }
+            .mapValues { (_, sets) -> sets.sortedBy { it.set.setNumber } }
             .entries
             .sortedBy { it.key.first }
     }
@@ -477,7 +478,7 @@ private fun SessionDetailSheet(
                         color = MaterialTheme.colorScheme.primary
                     )
                     Spacer(Modifier.height(4.dp))
-                    entry.value.sortedBy { it.set.setNumber }.forEachIndexed { idx, sw ->
+                    entry.value.forEachIndexed { idx, sw ->
                         val s = sw.set
                         val prefix = if (s.isWarmup) "W" else "${idx + 1}"
                         val prTag = if (s.isPr) "  ★ PR" else ""

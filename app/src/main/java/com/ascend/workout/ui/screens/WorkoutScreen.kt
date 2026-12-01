@@ -26,8 +26,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AvTimer
+import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -53,6 +56,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -76,11 +80,17 @@ import com.ascend.workout.data.local.entity.RoutineWithExercises
 import com.ascend.workout.data.local.entity.WorkoutSessionWithSets
 import com.ascend.workout.data.local.entity.WorkoutSetEntity
 import com.ascend.workout.data.local.entity.WorkoutSetWithExercise
+import com.ascend.workout.domain.model.SetType
+import com.ascend.workout.domain.model.TimerMode
 import com.ascend.workout.domain.model.WeightUnit
+import com.ascend.workout.domain.overload.OverloadSuggestion
+import com.ascend.workout.domain.util.WarmupSetPlan
 import com.ascend.workout.domain.util.WorkoutMath
 import com.ascend.workout.timer.RestTimerState
 import com.ascend.workout.ui.components.AscendCard
+import com.ascend.workout.ui.components.IntervalTimerSheetContent
 import com.ascend.workout.ui.components.PillBadge
+import com.ascend.workout.ui.components.PlateAndWarmupSheetContent
 import com.ascend.workout.ui.viewmodel.FinishedWorkoutSummary
 import com.ascend.workout.ui.viewmodel.WorkoutViewModel
 import kotlinx.coroutines.delay
@@ -90,6 +100,13 @@ private data class ExerciseGroup(
     val order: Int,
     val exercise: ExerciseEntity,
     val sets: List<WorkoutSetWithExercise>
+)
+
+private data class PlateCalculatorLaunch(
+    val exerciseId: Long?,
+    val exerciseOrder: Int?,
+    val exerciseName: String?,
+    val initialWeightKg: Double
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -107,6 +124,8 @@ fun WorkoutScreen(
     var showFinishDialog by remember { mutableStateOf(false) }
     var showDiscardDialog by remember { mutableStateOf(false) }
     var finishNotes by remember { mutableStateOf("") }
+    var plateCalculatorLaunch by remember { mutableStateOf<PlateCalculatorLaunch?>(null) }
+    var showIntervalTimerSheet by remember { mutableStateOf(false) }
 
     lastSummary?.let { summary ->
         WorkoutSummaryDialog(
@@ -191,6 +210,40 @@ fun WorkoutScreen(
         }
     }
 
+    plateCalculatorLaunch?.let { launch ->
+        ModalBottomSheet(
+            onDismissRequest = { plateCalculatorLaunch = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
+        ) {
+            PlateAndWarmupSheetContent(
+                exerciseName = launch.exerciseName,
+                initialWeightKg = launch.initialWeightKg,
+                unit = settings.weightUnit,
+                canInsertWarmups = launch.exerciseId != null && launch.exerciseOrder != null && activeSession != null,
+                onApplyWarmups = { plans: List<WarmupSetPlan> ->
+                    if (launch.exerciseId != null && launch.exerciseOrder != null) {
+                        viewModel.insertWarmupSets(launch.exerciseId, launch.exerciseOrder, plans)
+                    }
+                    plateCalculatorLaunch = null
+                }
+            )
+        }
+    }
+
+    if (showIntervalTimerSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showIntervalTimerSheet = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
+        ) {
+            IntervalTimerSheetContent(
+                onStartInterval = { mode, workSec, restSec, rounds, label ->
+                    viewModel.startIntervalTimer(mode, workSec, restSec, rounds, label)
+                    showIntervalTimerSheet = false
+                }
+            )
+        }
+    }
+
     val currentSession = activeSession
     if (currentSession == null) {
         val routines by viewModel.routines.collectAsStateWithLifecycle()
@@ -199,25 +252,49 @@ fun WorkoutScreen(
             onStartEmpty = { viewModel.startEmptyWorkout() },
             onStartRoutine = viewModel::startFromRoutine,
             onOpenAiWizard = onOpenAiWizard,
-            onOpenSettings = onOpenSettings
+            onOpenSettings = onOpenSettings,
+            onOpenPlateCalculator = {
+                plateCalculatorLaunch = PlateCalculatorLaunch(
+                    exerciseId = null,
+                    exerciseOrder = null,
+                    exerciseName = null,
+                    initialWeightKg = 60.0
+                )
+            }
         )
     } else {
         val previousHints by viewModel.previousHints.collectAsStateWithLifecycle()
+        val overloadSuggestions by viewModel.overloadSuggestions.collectAsStateWithLifecycle()
         ActiveWorkoutView(
             sessionWithSets = currentSession,
             unit = settings.weightUnit,
             defaultRestSeconds = settings.defaultRestSeconds,
             restTimerFlow = viewModel.restTimer,
             previousHints = previousHints,
+            overloadSuggestions = overloadSuggestions,
             onUpdateSessionName = viewModel::updateSessionName,
             onStartManualRest = { viewModel.startRestTimer(settings.defaultRestSeconds, "Manual Rest") },
+            onOpenIntervalTimer = { showIntervalTimerSheet = true },
+            onOpenPlateCalculator = { exId, order, exName, weightKg ->
+                plateCalculatorLaunch = PlateCalculatorLaunch(exId, order, exName, weightKg)
+            },
             onPauseResumeRest = viewModel::pauseOrResumeRestTimer,
             onAdjustRest = viewModel::adjustRestTimer,
             onSkipRest = viewModel::skipRestTimer,
             onUpdateSet = viewModel::updateSet,
             onToggleSet = viewModel::toggleSetCompleted,
             onDeleteSet = viewModel::deleteSet,
-            onAddSet = viewModel::addSet,
+            onAddSet = { exId, order, setType -> viewModel.addSet(exId, order, setType) },
+            onApplyOverload = { order, suggestion -> viewModel.applyOverloadSuggestion(order, suggestion) },
+            onCycleSuperset = { order, currentGroup ->
+                val nextGroup = when (currentGroup) {
+                    null -> 1
+                    1 -> 2
+                    2 -> 3
+                    else -> null
+                }
+                viewModel.setExerciseSupersetGroup(order, nextGroup)
+            },
             onRemoveExercise = viewModel::removeExerciseFromSession,
             onOpenExercisePicker = { showExercisePicker = true },
             onFinishClick = { showFinishDialog = true },
@@ -232,7 +309,8 @@ private fun IdleWorkoutDashboard(
     onStartEmpty: () -> Unit,
     onStartRoutine: (Long) -> Unit,
     onOpenAiWizard: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenPlateCalculator: () -> Unit
 ) {
     LazyColumn(
         modifier = Modifier
@@ -258,6 +336,13 @@ private fun IdleWorkoutDashboard(
                         text = "Ready to Train",
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+                IconButton(onClick = onOpenPlateCalculator) {
+                    Icon(
+                        imageVector = Icons.Rounded.Calculate,
+                        contentDescription = "Plate Calculator & Warm-up Generator",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 IconButton(onClick = onOpenSettings) {
@@ -469,9 +554,14 @@ private fun RestTimerBanner(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        val headerText = if (restTimer.mode == TimerMode.REST) {
+                            "REST TIMER"
+                        } else {
+                            "${restTimer.mode.displayName.uppercase()} · ROUND ${restTimer.currentRound}/${restTimer.totalRounds} · ${restTimer.phase.label.uppercase()}"
+                        }
                         Text(
-                            text = "REST TIMER",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = headerText,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.primary
                         )
                         if (restTimer.exerciseName.isNotBlank()) {
@@ -564,15 +654,20 @@ private fun ActiveWorkoutView(
     defaultRestSeconds: Int,
     restTimerFlow: StateFlow<RestTimerState>,
     previousHints: Map<Long, List<WorkoutSetEntity>>,
+    overloadSuggestions: Map<Long, OverloadSuggestion>,
     onUpdateSessionName: (String) -> Unit,
     onStartManualRest: () -> Unit,
+    onOpenIntervalTimer: () -> Unit,
+    onOpenPlateCalculator: (Long, Int, String, Double) -> Unit,
     onPauseResumeRest: () -> Unit,
     onAdjustRest: (Int) -> Unit,
     onSkipRest: () -> Unit,
-    onUpdateSet: (WorkoutSetEntity, Double, Int, Float?, Boolean) -> Unit,
+    onUpdateSet: (WorkoutSetEntity, Double, Int, Float?, SetType) -> Unit,
     onToggleSet: (WorkoutSetEntity, ExerciseEntity) -> Unit,
     onDeleteSet: (Long) -> Unit,
-    onAddSet: (Long, Int) -> Unit,
+    onAddSet: (Long, Int, SetType) -> Unit,
+    onApplyOverload: (Int, OverloadSuggestion) -> Unit,
+    onCycleSuperset: (Int, Int?) -> Unit,
     onRemoveExercise: (Long, Int) -> Unit,
     onOpenExercisePicker: () -> Unit,
     onFinishClick: () -> Unit,
@@ -636,8 +731,18 @@ private fun ActiveWorkoutView(
                             .padding(end = 4.dp)
                     )
                     IconButton(
+                        onClick = onOpenIntervalTimer,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.AvTimer,
+                            contentDescription = "EMOM / Circuit Timer",
+                            tint = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                    IconButton(
                         onClick = onStartManualRest,
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
                             Icons.Rounded.Timer,
@@ -730,15 +835,31 @@ private fun ActiveWorkoutView(
                 key = { "${it.order}_${it.exercise.id}" },
                 contentType = { "exercise_log_card" }
             ) { group ->
+                val activeWeightKg = group.sets
+                    .firstOrNull { !it.set.isWarmup && it.set.setType != SetType.WARMUP && it.set.weightKg > 0.0 }
+                    ?.set?.weightKg
+                    ?: group.sets.maxOfOrNull { it.set.weightKg }
+                    ?: 0.0
                 ExerciseLogCard(
                     exercise = group.exercise,
                     sets = group.sets,
                     previousSets = previousHints[group.exercise.id].orEmpty(),
+                    overloadSuggestion = overloadSuggestions[group.exercise.id],
+                    supersetGroup = group.sets.firstOrNull()?.set?.supersetGroup,
                     unit = unit,
                     onUpdateSet = onUpdateSet,
                     onToggleSet = { set -> onToggleSet(set, group.exercise) },
                     onDeleteSet = onDeleteSet,
-                    onAddSet = { onAddSet(group.exercise.id, group.order) },
+                    onAddSet = { setType -> onAddSet(group.exercise.id, group.order, setType) },
+                    onOpenPlateCalculator = {
+                        onOpenPlateCalculator(group.exercise.id, group.order, group.exercise.name, activeWeightKg)
+                    },
+                    onApplyOverload = { suggestion ->
+                        onApplyOverload(group.order, suggestion)
+                    },
+                    onCycleSuperset = {
+                        onCycleSuperset(group.order, group.sets.firstOrNull()?.set?.supersetGroup)
+                    },
                     onRemoveExercise = { onRemoveExercise(group.exercise.id, group.order) }
                 )
             }
@@ -766,11 +887,16 @@ private fun ExerciseLogCard(
     exercise: ExerciseEntity,
     sets: List<WorkoutSetWithExercise>,
     previousSets: List<WorkoutSetEntity>,
+    overloadSuggestion: OverloadSuggestion?,
+    supersetGroup: Int?,
     unit: WeightUnit,
-    onUpdateSet: (WorkoutSetEntity, Double, Int, Float?, Boolean) -> Unit,
+    onUpdateSet: (WorkoutSetEntity, Double, Int, Float?, SetType) -> Unit,
     onToggleSet: (WorkoutSetEntity) -> Unit,
     onDeleteSet: (Long) -> Unit,
-    onAddSet: () -> Unit,
+    onAddSet: (SetType) -> Unit,
+    onOpenPlateCalculator: () -> Unit,
+    onApplyOverload: (OverloadSuggestion) -> Unit,
+    onCycleSuperset: () -> Unit,
     onRemoveExercise: () -> Unit
 ) {
     val lastSetHint = remember(previousSets, unit) {
@@ -782,6 +908,13 @@ private fun ExerciseLogCard(
         }
     }
 
+    val supersetTag = when (supersetGroup) {
+        1 -> "SS A"
+        2 -> "SS B"
+        3 -> "SS C"
+        else -> null
+    }
+
     AscendCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -790,13 +923,40 @@ private fun ExerciseLogCard(
         ) {
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text(
-                    text = exercise.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = exercise.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Surface(
+                        onClick = onCycleSuperset,
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (supersetTag != null) {
+                            MaterialTheme.colorScheme.tertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        }
+                    ) {
+                        Text(
+                            text = supersetTag ?: "+ SS",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (supersetTag != null) {
+                                MaterialTheme.colorScheme.onTertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
                 Text(
                     text = "${exercise.muscleGroup.displayName} • ${exercise.equipment.displayName}",
                     style = MaterialTheme.typography.labelMedium,
@@ -811,6 +971,17 @@ private fun ExerciseLogCard(
                 }
             }
             IconButton(
+                onClick = onOpenPlateCalculator,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    Icons.Rounded.Calculate,
+                    contentDescription = "Plate Calculator & Warm-up",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            IconButton(
                 onClick = onRemoveExercise,
                 modifier = Modifier.size(32.dp)
             ) {
@@ -820,6 +991,53 @@ private fun ExerciseLogCard(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp)
                 )
+            }
+        }
+
+        if (overloadSuggestion != null) {
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.TrendingUp,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Target: ${WorkoutMath.formatWeight(overloadSuggestion.suggestedWeightKg, unit)} × ${overloadSuggestion.suggestedReps}",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Text(
+                            text = overloadSuggestion.rationale,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = { onApplyOverload(overloadSuggestion) },
+                        modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text("Apply", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
             }
         }
 
@@ -880,13 +1098,26 @@ private fun ExerciseLogCard(
 
         Spacer(Modifier.height(6.dp))
 
-        TextButton(
-            onClick = onAddSet,
-            modifier = Modifier.fillMaxWidth()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Add Set")
+            TextButton(
+                onClick = { onAddSet(SetType.WORKING) },
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Add Set")
+            }
+            TextButton(
+                onClick = { onAddSet(SetType.DROP_SET) },
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Add Drop Set")
+            }
         }
     }
 }
@@ -896,7 +1127,7 @@ private fun SetRowItem(
     set: WorkoutSetEntity,
     displayNumber: Int,
     unit: WeightUnit,
-    onUpdate: (WorkoutSetEntity, Double, Int, Float?, Boolean) -> Unit,
+    onUpdate: (WorkoutSetEntity, Double, Int, Float?, SetType) -> Unit,
     onToggle: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -912,23 +1143,36 @@ private fun SetRowItem(
         mutableStateOf(set.rpe?.let { if (it % 1f == 0f) it.toInt().toString() else it.toString() } ?: "")
     }
 
-    LaunchedEffect(set.weightKg, unit) {
-        val parsed = weightText.toDoubleOrNull()
-        val expected = WorkoutMath.toDisplayWeight(set.weightKg, unit)
-        if (parsed == null && set.weightKg > 0.0) {
-            weightText = WorkoutMath.formatWeightNumber(set.weightKg, unit)
-        } else if (parsed != null && kotlin.math.abs(parsed - expected) > 0.2 && weightText.lastOrNull() != '.') {
-            weightText = if (set.weightKg > 0.0) WorkoutMath.formatWeightNumber(set.weightKg, unit) else ""
+    val synced = remember(set.id) { SyncedSetValues(set.weightKg, unit, set.reps) }
+    SideEffect {
+        if (synced.weightKg != set.weightKg || synced.unit != unit) {
+            synced.weightKg = set.weightKg
+            synced.unit = unit
+            val parsed = weightText.toDoubleOrNull()
+            val expected = WorkoutMath.toDisplayWeight(set.weightKg, unit)
+            if (parsed == null && set.weightKg > 0.0) {
+                weightText = WorkoutMath.formatWeightNumber(set.weightKg, unit)
+            } else if (parsed != null && kotlin.math.abs(parsed - expected) > 0.2 && weightText.lastOrNull() != '.') {
+                weightText = if (set.weightKg > 0.0) WorkoutMath.formatWeightNumber(set.weightKg, unit) else ""
+            }
+        }
+        if (synced.reps != set.reps) {
+            synced.reps = set.reps
+            if (set.reps > 0 && repsText.toIntOrNull() != set.reps) {
+                repsText = set.reps.toString()
+            }
         }
     }
 
-    fun pushUpdate(isWarmup: Boolean = set.isWarmup) {
+    val effectiveType = if (set.isWarmup && set.setType == SetType.WORKING) SetType.WARMUP else set.setType
+
+    fun pushUpdate(setType: SetType = effectiveType) {
         onUpdate(
             set,
             weightText.toDoubleOrNull() ?: 0.0,
             repsText.toIntOrNull() ?: 0,
             rpeText.toFloatOrNull(),
-            isWarmup
+            setType
         )
     }
 
@@ -952,29 +1196,36 @@ private fun SetRowItem(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
+            val badgeBg = when (effectiveType) {
+                SetType.WARMUP -> MaterialTheme.colorScheme.tertiaryContainer
+                SetType.DROP_SET -> MaterialTheme.colorScheme.secondaryContainer
+                SetType.WORKING -> MaterialTheme.colorScheme.surfaceContainer
+            }
+            val badgeFg = when (effectiveType) {
+                SetType.WARMUP -> MaterialTheme.colorScheme.onTertiaryContainer
+                SetType.DROP_SET -> MaterialTheme.colorScheme.onSecondaryContainer
+                SetType.WORKING -> MaterialTheme.colorScheme.onSurface
+            }
             Box(
                 modifier = Modifier
                     .size(28.dp)
                     .clip(CircleShape)
-                    .background(
-                        if (set.isWarmup) {
-                            MaterialTheme.colorScheme.tertiaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainer
+                    .background(badgeBg)
+                    .clickable {
+                        val nextType = when (effectiveType) {
+                            SetType.WORKING -> SetType.WARMUP
+                            SetType.WARMUP -> SetType.DROP_SET
+                            SetType.DROP_SET -> SetType.WORKING
                         }
-                    )
-                    .clickable { pushUpdate(isWarmup = !set.isWarmup) },
+                        pushUpdate(setType = nextType)
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = if (set.isWarmup) "W" else displayNumber.toString(),
+                    text = effectiveType.shortBadge.ifEmpty { displayNumber.toString() },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = if (set.isWarmup) {
-                        MaterialTheme.colorScheme.onTertiaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    }
+                    color = badgeFg
                 )
             }
             if (set.isPr) {
@@ -1224,3 +1475,5 @@ private fun WorkoutSummaryDialog(
         }
     )
 }
+
+private class SyncedSetValues(var weightKg: Double, var unit: WeightUnit, var reps: Int)

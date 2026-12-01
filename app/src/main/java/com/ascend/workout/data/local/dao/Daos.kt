@@ -54,6 +54,10 @@ interface RoutineDao {
     fun observeRoutinesWithExercises(): Flow<List<RoutineWithExercises>>
 
     @Transaction
+    @Query("SELECT * FROM routine_templates ORDER BY createdAt ASC, id ASC")
+    suspend fun getRoutinesOnce(): List<RoutineWithExercises>
+
+    @Transaction
     @Query("SELECT * FROM routine_templates WHERE id = :routineId")
     suspend fun getRoutineWithExercises(routineId: Long): RoutineWithExercises?
 
@@ -163,8 +167,15 @@ interface WorkoutDao {
     @Query("DELETE FROM workout_sets WHERE sessionId = :sessionId AND exerciseId = :exerciseId AND exerciseOrder = :exerciseOrder")
     suspend fun deleteExerciseFromSession(sessionId: Long, exerciseId: Long, exerciseOrder: Int)
 
+    @Query("UPDATE workout_sets SET supersetGroup = :supersetGroup WHERE sessionId = :sessionId AND exerciseOrder = :exerciseOrder")
+    suspend fun updateExerciseSupersetGroup(sessionId: Long, exerciseOrder: Int, supersetGroup: Int?)
+
     @Query("SELECT COALESCE(MAX(exerciseOrder), -1) FROM workout_sets WHERE sessionId = :sessionId")
     suspend fun getMaxExerciseOrder(sessionId: Long): Int
+
+    @Transaction
+    @Query("SELECT * FROM workout_sessions WHERE finishedAt IS NOT NULL ORDER BY startedAt DESC")
+    suspend fun getCompletedSessionsOnce(): List<WorkoutSessionWithSets>
 }
 
 @Dao

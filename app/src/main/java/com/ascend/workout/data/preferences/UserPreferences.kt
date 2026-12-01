@@ -1,6 +1,7 @@
 package com.ascend.workout.data.preferences
 
 import android.content.Context
+import android.os.Build
 import com.ascend.workout.domain.model.AppThemeMode
 import com.ascend.workout.domain.model.BiologicalSex
 import com.ascend.workout.domain.model.Equipment
@@ -17,10 +18,12 @@ data class AppSettings(
     val timerSoundEnabled: Boolean = true,
     val timerVibrationEnabled: Boolean = true,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
-    val dynamicColorEnabled: Boolean = false,
+    val dynamicColorEnabled: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
     val appLockEnabled: Boolean = false,
     val biometricLockEnabled: Boolean = true,
-    val hasBackupPin: Boolean = false
+    val hasBackupPin: Boolean = false,
+    val healthConnectAutoSync: Boolean = false,
+    val lastHealthSyncAtMillis: Long = 0L
 )
 
 data class PhysiqueProfile(
@@ -59,13 +62,18 @@ class UserPreferences(context: Context) {
         val rest = prefs.getInt(KEY_DEFAULT_REST, 90).coerceIn(15, 600)
         val sound = prefs.getBoolean(KEY_SOUND, true)
         val vibration = prefs.getBoolean(KEY_VIBRATION, true)
-        val dynamicColor = prefs.getBoolean(KEY_DYNAMIC_COLOR, false)
+        val dynamicColor = prefs.getBoolean(
+            KEY_DYNAMIC_COLOR,
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        )
         val themeModeName = prefs.getString(KEY_THEME_MODE, AppThemeMode.SYSTEM.name)
         val themeMode = AppThemeMode.entries.firstOrNull { it.name == themeModeName } ?: AppThemeMode.SYSTEM
         val hasPin = !prefs.getString(KEY_LOCK_PIN_HASH, null).isNullOrBlank() &&
             !prefs.getString(KEY_LOCK_PIN_SALT, null).isNullOrBlank()
         val lockEnabled = prefs.getBoolean(KEY_LOCK_ENABLED, false) && hasPin
         val biometricEnabled = prefs.getBoolean(KEY_LOCK_BIOMETRIC, true)
+        val healthAutoSync = prefs.getBoolean(KEY_HEALTH_AUTO_SYNC, false)
+        val lastHealthSync = prefs.getLong(KEY_LAST_HEALTH_SYNC, 0L)
 
         return AppSettings(
             weightUnit = unit,
@@ -76,7 +84,9 @@ class UserPreferences(context: Context) {
             dynamicColorEnabled = dynamicColor,
             appLockEnabled = lockEnabled,
             biometricLockEnabled = biometricEnabled,
-            hasBackupPin = hasPin
+            hasBackupPin = hasPin,
+            healthConnectAutoSync = healthAutoSync,
+            lastHealthSyncAtMillis = lastHealthSync
         )
     }
 
@@ -155,6 +165,16 @@ class UserPreferences(context: Context) {
     fun setThemeMode(mode: AppThemeMode) {
         prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
         _settings.update { it.copy(themeMode = mode) }
+    }
+
+    fun setHealthConnectAutoSync(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_HEALTH_AUTO_SYNC, enabled).apply()
+        _settings.update { it.copy(healthConnectAutoSync = enabled) }
+    }
+
+    fun setLastHealthSyncAt(timestampMillis: Long) {
+        prefs.edit().putLong(KEY_LAST_HEALTH_SYNC, timestampMillis).apply()
+        _settings.update { it.copy(lastHealthSyncAtMillis = timestampMillis) }
     }
 
     fun enableAppLockWithPin(pin: String, enableBiometric: Boolean) {
@@ -293,5 +313,7 @@ class UserPreferences(context: Context) {
         private const val KEY_PROFILE_DAYS = "profile_days"
         private const val KEY_PROFILE_EQUIPMENT = "profile_equipment"
         private const val KEY_PROFILE_NOTES = "profile_notes"
+        private const val KEY_HEALTH_AUTO_SYNC = "health_connect_auto_sync"
+        private const val KEY_LAST_HEALTH_SYNC = "last_health_sync_at"
     }
 }

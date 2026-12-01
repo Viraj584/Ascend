@@ -1,10 +1,13 @@
 package com.ascend.workout
 
 import android.Manifest
+import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
+import android.service.quicksettings.TileService
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -47,6 +50,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.ascend.workout.di.AppContainer
+import com.ascend.workout.tile.AscendQuickTileService
 import com.ascend.workout.ui.screens.AiRoutineScreen
 import com.ascend.workout.ui.screens.AppLockScreen
 import com.ascend.workout.ui.screens.ExercisesScreen
@@ -60,6 +64,9 @@ import com.ascend.workout.ui.theme.isAscendDarkTheme
 import com.ascend.workout.ui.viewmodel.ProgressAndLibraryViewModel
 import com.ascend.workout.ui.viewmodel.RoutinesViewModel
 import com.ascend.workout.ui.viewmodel.WorkoutViewModel
+import com.ascend.workout.widget.AscendWidgetIntents
+import com.ascend.workout.widget.AscendWorkoutWidget
+import kotlinx.coroutines.flow.MutableStateFlow
 
 private sealed class TopTab(
     val route: String,
@@ -76,17 +83,36 @@ private const val ROUTE_AI_WIZARD = "ai_wizard"
 private const val ROUTE_ONBOARDING = "onboarding_setup"
 private const val ROUTE_PROFILE_EDIT = "profile_edit"
 
+private data class PendingLaunchCommand(
+    val id: Long,
+    val action: String?,
+    val routineId: Long?
+)
+
 class MainActivity : FragmentActivity() {
     private lateinit var appContainer: AppContainer
+    private val _launchCommand = MutableStateFlow<PendingLaunchCommand?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         appContainer = (application as AscendApplication).container
+        dispatchIntentCommand(intent)
         setContent {
             val settings by appContainer.preferences.settings.collectAsStateWithLifecycle()
             val isLocked by appContainer.appLockManager.isLocked.collectAsStateWithLifecycle()
+            val launchCommand by _launchCommand.collectAsStateWithLifecycle()
             val useDarkTheme = isAscendDarkTheme(settings.themeMode)
+
+            LaunchedEffect(settings.appLockEnabled) {
+                AscendWorkoutWidget.refresh(applicationContext)
+                runCatching {
+                    TileService.requestListeningState(
+                        applicationContext,
+                        ComponentName(applicationContext, AscendQuickTileService::class.java)
+                    )
+                }
+            }
 
             DisposableEffect(useDarkTheme) {
                 enableEdgeToEdge(
@@ -109,7 +135,12 @@ class MainActivity : FragmentActivity() {
                 dynamicColor = settings.dynamicColorEnabled
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    AscendRootApp(container = appContainer)
+                    AscendRootApp(
+                        container = appContainer,
+                        isLocked = isLocked,
+                        launchCommand = launchCommand,
+                        onLaunchCommandHandled = { _launchCommand.value = null }
+                    )
                     if (isLocked) {
                         AppLockScreen(
                             appLockManager = appContainer.appLockManager,
@@ -124,6 +155,27 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        dispatchIntentCommand(intent)
+    }
+
+    private fun dispatchIntentCommand(intent: Intent?) {
+        if (intent == null) return
+        val action = intent.getStringExtra(AscendWidgetIntents.EXTRA_ACTION)
+        val isHealthRationale = intent.action == "androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" ||
+            intent.action == "android.intent.action.VIEW_PERMISSION_USAGE"
+        if (action == null && !isHealthRationale) return
+        val routineId = intent.getLongExtra(AscendWidgetIntents.EXTRA_ROUTINE_ID, -1L)
+            .takeIf { it > 0L }
+        _launchCommand.value = PendingLaunchCommand(
+            id = System.nanoTime(),
+            action = if (isHealthRationale) "health_rationale" else action,
+            routineId = routineId
+        )
+    }
+
     override fun onStop() {
         super.onStop()
         if (::appContainer.isInitialized) {
@@ -134,13 +186,19 @@ class MainActivity : FragmentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AscendRootApp(container: AppContainer) {
+private fun AscendRootApp(
+    container: AppContainer,
+    isLocked: Boolean,
+    launchCommand: PendingLaunchCommand?,
+    onLaunchCommandHandled: () -> Unit
+) {
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
 
-    val workoutVm: WorkoutViewModel = viewModel(factory = WorkoutViewModel.factory(container))
-    val routinesVm: RoutinesViewModel = viewModel(factory = RoutinesViewModel.factory(container))
+    val context = LocalContext.current
+    val workoutVm: WorkoutViewModel = viewModel(factory = WorkoutViewModel.factory(context.applicationContext, container))
+    val routinesVm: RoutinesViewModel = viewModel(factory = RoutinesViewModel.factory(context.applicationContext, container))
     val progressVm: ProgressAndLibraryViewModel =
         viewModel(factory = ProgressAndLibraryViewModel.factory(container))
 
@@ -151,7 +209,28 @@ private fun AscendRootApp(container: AppContainer) {
 
     var showSettings by remember { mutableStateOf(false) }
 
-    val context = LocalContext.current
+    LaunchedEffect(launchCommand?.id, hasCompletedOnboarding, isLocked) {
+        if (isLocked) return@LaunchedEffect
+        val cmd = launchCommand ?: return@LaunchedEffect
+        if (cmd.action == "health_rationale") {
+            showSettings = true
+            onLaunchCommandHandled()
+            return@LaunchedEffect
+        }
+        if (hasCompletedOnboarding) {
+            if (cmd.action == AscendWidgetIntents.ACTION_START_ROUTINE && cmd.routineId != null) {
+                workoutVm.startFromRoutine(cmd.routineId)
+            }
+            navController.navigate(TopTab.Workout.route) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+        onLaunchCommandHandled()
+    }
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
         onResult = {}

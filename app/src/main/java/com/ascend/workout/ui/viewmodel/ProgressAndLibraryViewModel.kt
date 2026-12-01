@@ -14,6 +14,9 @@ import com.ascend.workout.data.repository.AscendRepository
 import com.ascend.workout.data.security.AppLockManager
 import com.ascend.workout.di.AppContainer
 import com.ascend.workout.domain.export.DataExportCodec
+import com.ascend.workout.health.HealthConnectStatus
+import com.ascend.workout.health.HealthConnectSyncManager
+import com.ascend.workout.health.HealthSyncSummary
 import com.ascend.workout.domain.model.AppThemeMode
 import com.ascend.workout.domain.model.Equipment
 import com.ascend.workout.domain.model.MuscleGroup
@@ -71,8 +74,23 @@ data class ProgressOverviewUi(
 class ProgressAndLibraryViewModel(
     private val repository: AscendRepository,
     private val preferences: UserPreferences,
-    private val appLockManager: AppLockManager
+    private val appLockManager: AppLockManager,
+    private val healthSyncManager: HealthConnectSyncManager
 ) : ViewModel() {
+
+    private val _healthStatus = MutableStateFlow(healthSyncManager.getAvailability())
+    val healthStatus: StateFlow<HealthConnectStatus> = _healthStatus.asStateFlow()
+
+    private val _healthPermissionsGranted = MutableStateFlow(false)
+    val healthPermissionsGranted: StateFlow<Boolean> = _healthPermissionsGranted.asStateFlow()
+
+    private val _healthSyncFeedback = MutableStateFlow<String?>(null)
+    val healthSyncFeedback: StateFlow<String?> = _healthSyncFeedback.asStateFlow()
+
+    private val _isHealthSyncing = MutableStateFlow(false)
+    val isHealthSyncing: StateFlow<Boolean> = _isHealthSyncing.asStateFlow()
+
+    val requiredHealthPermissions: Set<String> = healthSyncManager.permissions
 
     val settings: StateFlow<AppSettings> = preferences.settings
     val profile: StateFlow<PhysiqueProfile> = preferences.profile
@@ -308,16 +326,22 @@ class ProgressAndLibraryViewModel(
         notes: String
     ) {
         val unit = settings.value.weightUnit
+        val weightKg = weightDisplay?.let { WorkoutMath.toCanonicalKg(it, unit) }
+        val now = System.currentTimeMillis()
         viewModelScope.launch {
-            repository.logBodyMetric(
-                weightKg = weightDisplay?.let { WorkoutMath.toCanonicalKg(it, unit) },
+            val insertedId = repository.logBodyMetric(
+                weightKg = weightKg,
                 bodyFatPercent = bodyFatPercent,
                 waistCm = waistDisplay?.let { WorkoutMath.toCanonicalCm(it, unit) },
                 chestCm = chestDisplay?.let { WorkoutMath.toCanonicalCm(it, unit) },
                 armCm = armDisplay?.let { WorkoutMath.toCanonicalCm(it, unit) },
                 thighCm = thighDisplay?.let { WorkoutMath.toCanonicalCm(it, unit) },
-                notes = notes
+                notes = notes,
+                recordedAtMillis = now
             )
+            if (weightKg != null && weightKg > 0.0) {
+                healthSyncManager.syncBodyWeightIfAutoEnabled(insertedId, weightKg, now)
+            }
         }
     }
 
@@ -333,6 +357,30 @@ class ProgressAndLibraryViewModel(
     fun setTimerVibrationEnabled(enabled: Boolean) = preferences.setTimerVibrationEnabled(enabled)
     fun setDynamicColorEnabled(enabled: Boolean) = preferences.setDynamicColorEnabled(enabled)
     fun setThemeMode(mode: AppThemeMode) = preferences.setThemeMode(mode)
+    fun setHealthConnectAutoSync(enabled: Boolean) = preferences.setHealthConnectAutoSync(enabled)
+
+    fun refreshHealthConnectState() {
+        _healthStatus.value = healthSyncManager.getAvailability()
+        viewModelScope.launch {
+            _healthPermissionsGranted.value = healthSyncManager.hasAllPermissions()
+        }
+    }
+
+    fun syncHealthConnectNow() {
+        if (_isHealthSyncing.value) return
+        viewModelScope.launch {
+            _isHealthSyncing.value = true
+            _healthStatus.value = healthSyncManager.getAvailability()
+            val summary: HealthSyncSummary = runCatching {
+                healthSyncManager.syncAllNow()
+            }.getOrElse { err ->
+                HealthSyncSummary(message = "Health Connect sync error: ${err.localizedMessage ?: "unknown error"}")
+            }
+            _healthPermissionsGranted.value = healthSyncManager.hasAllPermissions()
+            _healthSyncFeedback.value = summary.message
+            _isHealthSyncing.value = false
+        }
+    }
 
     fun enableAppLock(pin: String, enableBiometric: Boolean) {
         preferences.enableAppLockWithPin(pin, enableBiometric)
@@ -389,7 +437,8 @@ class ProgressAndLibraryViewModel(
                     return ProgressAndLibraryViewModel(
                         repository = container.repository,
                         preferences = container.preferences,
-                        appLockManager = container.appLockManager
+                        appLockManager = container.appLockManager,
+                        healthSyncManager = container.healthSyncManager
                     ) as T
                 }
             }

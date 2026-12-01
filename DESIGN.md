@@ -4,7 +4,9 @@
 ## 1. Visual Theme & Atmosphere
 Quiet, focused, utilitarian Material 3 dark interface inspired by modern Android Material You utilities. The atmosphere favors warm obsidian charcoal surfaces, soft tonal elevation layers, pill-shaped active indicators, and clean filled rectangular inputs over harsh neon accents or heavy drop shadows. Built for distraction-free gym logging and quick one-handed navigation.
 
-## 2. Color Palette & Roles
+Ascend follows the system appearance by default. Settings offers Light and Dark overrides and optional wallpaper-derived colors on Android 12 and later. The [README gallery](README.md#screenshots) shows the light appearance.
+
+## 2. Dark Color Palette & Roles
 * **Warm Charcoal Canvas (`#141218`)**: Primary scaffold and app background.
 * **Tonal Surface (`#1D1B20`)**: Bottom navigation bar, modal sheets, and base card surfaces.
 * **Elevated Container (`#26232B`)**: Filled input fields, filter chips, and nested exercise cards.
@@ -28,3 +30,7 @@ Clean sans-serif hierarchy (`Roboto Flex` / `Inter`) with strong weight contrast
 
 ## 5. Layout Principles
 Generous `16dp` outer screen margins, `12dp` vertical card rhythm, clean single-row headers with right-aligned icon actions, and bottom sheets for secondary configuration and inspection flows.
+
+## 6. Active workout controls
+
+The session header keeps the interval timer, rest timer and Finish action within reach while logging. Each exercise card groups its set rows under a shared weight, reps and RPE header. Superset selection and plate calculations belong to the exercise. Add Set and Add Drop Set sit below its rows. The plate calculator and warm-up generator share a sheet so the lifter can reuse the target weight and bar selection.

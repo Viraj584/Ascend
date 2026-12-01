@@ -5,6 +5,8 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.ascend.workout.data.local.dao.BodyMetricDao
 import com.ascend.workout.data.local.dao.ExerciseDao
 import com.ascend.workout.data.local.dao.RoutineDao
@@ -25,7 +27,7 @@ import com.ascend.workout.data.local.entity.WorkoutSetEntity
         WorkoutSetEntity::class,
         BodyMetricEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -36,6 +38,15 @@ abstract class AscendDatabase : RoomDatabase() {
     abstract fun bodyMetricDao(): BodyMetricDao
 
     companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE routine_exercises ADD COLUMN supersetGroup INTEGER")
+                db.execSQL("ALTER TABLE workout_sets ADD COLUMN setType TEXT NOT NULL DEFAULT 'WORKING'")
+                db.execSQL("ALTER TABLE workout_sets ADD COLUMN supersetGroup INTEGER")
+                db.execSQL("UPDATE workout_sets SET setType = 'WARMUP' WHERE isWarmup = 1")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AscendDatabase? = null
 
@@ -45,7 +56,9 @@ abstract class AscendDatabase : RoomDatabase() {
                     context.applicationContext,
                     AscendDatabase::class.java,
                     "ascend_workout.db"
-                ).setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
                     .build()
                     .also { INSTANCE = it }
             }

@@ -1,5 +1,8 @@
 package com.ascend.workout.ui.viewmodel
 
+import android.content.ComponentName
+import android.content.Context
+import android.service.quicksettings.TileService
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -11,10 +14,18 @@ import com.ascend.workout.data.preferences.AppSettings
 import com.ascend.workout.data.preferences.UserPreferences
 import com.ascend.workout.data.repository.AscendRepository
 import com.ascend.workout.di.AppContainer
+import com.ascend.workout.domain.model.SetType
+import com.ascend.workout.domain.model.TimerMode
+import com.ascend.workout.domain.overload.OverloadAdvisor
+import com.ascend.workout.domain.overload.OverloadSuggestion
 import com.ascend.workout.domain.util.RoutineSorter
+import com.ascend.workout.domain.util.WarmupSetPlan
 import com.ascend.workout.domain.util.WorkoutMath
+import com.ascend.workout.health.HealthConnectSyncManager
+import com.ascend.workout.tile.AscendQuickTileService
 import com.ascend.workout.timer.RestTimerState
 import com.ascend.workout.timer.WorkoutTimerManager
+import com.ascend.workout.widget.AscendWorkoutWidget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -23,6 +34,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -44,13 +56,15 @@ private data class PendingSetUpdate(
     val weightKg: Double,
     val reps: Int,
     val rpe: Float?,
-    val isWarmup: Boolean
+    val setType: SetType
 )
 
 class WorkoutViewModel(
+    private val appContext: Context,
     private val repository: AscendRepository,
     private val preferences: UserPreferences,
-    private val timerManager: WorkoutTimerManager
+    private val timerManager: WorkoutTimerManager,
+    private val healthSyncManager: HealthConnectSyncManager
 ) : ViewModel() {
 
     val activeSession: StateFlow<WorkoutSessionWithSets?> = repository.observeActiveSession()
@@ -71,6 +85,42 @@ class WorkoutViewModel(
 
     private val _previousHints = MutableStateFlow<Map<Long, List<WorkoutSetEntity>>>(emptyMap())
     val previousHints: StateFlow<Map<Long, List<WorkoutSetEntity>>> = _previousHints.asStateFlow()
+
+    val overloadSuggestions: StateFlow<Map<Long, OverloadSuggestion>> = combine(
+        activeSession,
+        previousHints,
+        routines,
+        settings.map { it.weightUnit }.distinctUntilChanged()
+    ) { session, hints, routineList, unit ->
+        if (session == null) return@combine emptyMap()
+        val matchedRoutine = session.session.routineId?.let { rid ->
+            routineList.firstOrNull { it.routine.id == rid }
+        }
+        val targetsByExercise = matchedRoutine?.exercises
+            ?.associateBy({ it.exercise.id }, { it.routineExercise })
+            .orEmpty()
+
+        val seenExercises = session.sets.map { it.exercise }.distinctBy { it.id }
+        buildMap {
+            seenExercises.forEach { exercise ->
+                val prev = hints[exercise.id].orEmpty()
+                if (prev.isNotEmpty()) {
+                    val target = targetsByExercise[exercise.id]
+                    val suggestion = OverloadAdvisor.suggest(
+                        exercise = exercise,
+                        previousWorkingSets = prev,
+                        targetRepMin = target?.targetRepMin ?: 8,
+                        targetRepMax = target?.targetRepMax ?: 12,
+                        unit = unit
+                    )
+                    if (suggestion != null) {
+                        put(exercise.id, suggestion)
+                    }
+                }
+            }
+        }
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     private val _lastSummary = MutableStateFlow<FinishedWorkoutSummary?>(null)
     val lastSummary: StateFlow<FinishedWorkoutSummary?> = _lastSummary.asStateFlow()
@@ -118,12 +168,14 @@ class WorkoutViewModel(
     fun startEmptyWorkout(name: String = "Quick Workout") {
         viewModelScope.launch {
             repository.startEmptyWorkout(name)
+            refreshSystemSurfaces()
         }
     }
 
     fun startFromRoutine(routineId: Long) {
         viewModelScope.launch {
             repository.startWorkoutFromRoutine(routineId)
+            refreshSystemSurfaces()
         }
     }
 
@@ -134,11 +186,43 @@ class WorkoutViewModel(
         }
     }
 
-    fun addSet(exerciseId: Long, exerciseOrder: Int) {
+    fun addSet(exerciseId: Long, exerciseOrder: Int, setType: SetType = SetType.WORKING) {
         val sessionId = activeSession.value?.session?.id ?: return
         viewModelScope.launch {
             flushAllPendingSetUpdates()
-            repository.addSetToExerciseInSession(sessionId, exerciseId, exerciseOrder)
+            repository.addSetToExerciseInSession(sessionId, exerciseId, exerciseOrder, setType)
+            AscendWorkoutWidget.refresh(appContext)
+        }
+    }
+
+    fun insertWarmupSets(exerciseId: Long, exerciseOrder: Int, warmups: List<WarmupSetPlan>) {
+        val sessionId = activeSession.value?.session?.id ?: return
+        viewModelScope.launch {
+            flushAllPendingSetUpdates()
+            repository.insertWarmupSets(sessionId, exerciseId, exerciseOrder, warmups)
+            AscendWorkoutWidget.refresh(appContext)
+        }
+    }
+
+    fun applyOverloadSuggestion(exerciseOrder: Int, suggestion: OverloadSuggestion) {
+        val sessionId = activeSession.value?.session?.id ?: return
+        viewModelScope.launch {
+            flushAllPendingSetUpdates()
+            repository.applyOverloadToUncompletedSets(
+                sessionId = sessionId,
+                exerciseId = suggestion.exerciseId,
+                exerciseOrder = exerciseOrder,
+                suggestedWeightKg = suggestion.suggestedWeightKg,
+                suggestedReps = suggestion.suggestedReps
+            )
+        }
+    }
+
+    fun setExerciseSupersetGroup(exerciseOrder: Int, supersetGroup: Int?) {
+        val sessionId = activeSession.value?.session?.id ?: return
+        viewModelScope.launch {
+            flushAllPendingSetUpdates()
+            repository.setExerciseSupersetGroup(sessionId, exerciseOrder, supersetGroup)
         }
     }
 
@@ -147,16 +231,16 @@ class WorkoutViewModel(
         displayWeight: Double,
         reps: Int,
         rpe: Float?,
-        isWarmup: Boolean
+        setType: SetType
     ) {
         val canonicalKg = WorkoutMath.toCanonicalKg(displayWeight, settings.value.weightUnit)
-        val pending = PendingSetUpdate(set, canonicalKg, reps, rpe, isWarmup)
+        val pending = PendingSetUpdate(set, canonicalKg, reps, rpe, setType)
         pendingUpdates[set.id] = pending
         debounceJobs[set.id]?.cancel()
         debounceJobs[set.id] = viewModelScope.launch {
             delay(180L)
             pendingUpdates.remove(set.id)?.let { item ->
-                repository.updateSetValues(item.set, item.weightKg, item.reps, item.rpe, item.isWarmup)
+                repository.updateSetValues(item.set, item.weightKg, item.reps, item.rpe, item.setType)
             }
             debounceJobs.remove(set.id)
         }
@@ -170,9 +254,10 @@ class WorkoutViewModel(
                     weightKg = item.weightKg.coerceAtLeast(0.0),
                     reps = item.reps.coerceAtLeast(0),
                     rpe = item.rpe?.coerceIn(5.0f, 10.0f),
-                    isWarmup = item.isWarmup
+                    isWarmup = item.setType == SetType.WARMUP,
+                    setType = item.setType
                 )
-                repository.updateSetValues(item.set, item.weightKg, item.reps, item.rpe, item.isWarmup)
+                repository.updateSetValues(item.set, item.weightKg, item.reps, item.rpe, item.setType)
                 updated
             } ?: set
 
@@ -182,6 +267,7 @@ class WorkoutViewModel(
                     ?: settings.value.defaultRestSeconds
                 timerManager.start(restSec, exercise.name)
             }
+            AscendWorkoutWidget.refresh(appContext)
         }
     }
 
@@ -190,6 +276,7 @@ class WorkoutViewModel(
         pendingUpdates.remove(setId)
         viewModelScope.launch {
             repository.deleteSet(setId)
+            AscendWorkoutWidget.refresh(appContext)
         }
     }
 
@@ -224,6 +311,8 @@ class WorkoutViewModel(
                 completedSets = completedWorking.size,
                 prCount = completedWorking.count { it.set.isPr }
             )
+            healthSyncManager.syncSessionIfAutoEnabled(finished)
+            refreshSystemSurfaces()
         }
     }
 
@@ -235,6 +324,17 @@ class WorkoutViewModel(
         viewModelScope.launch {
             timerManager.skip()
             repository.discardActiveWorkout(sessionId)
+            refreshSystemSurfaces()
+        }
+    }
+
+    private suspend fun refreshSystemSurfaces() {
+        AscendWorkoutWidget.refresh(appContext)
+        runCatching {
+            TileService.requestListeningState(
+                appContext,
+                ComponentName(appContext, AscendQuickTileService::class.java)
+            )
         }
     }
 
@@ -243,7 +343,7 @@ class WorkoutViewModel(
         keys.forEach { key ->
             debounceJobs.remove(key)?.cancel()
             pendingUpdates.remove(key)?.let { item ->
-                repository.updateSetValues(item.set, item.weightKg, item.reps, item.rpe, item.isWarmup)
+                repository.updateSetValues(item.set, item.weightKg, item.reps, item.rpe, item.setType)
             }
         }
     }
@@ -253,19 +353,29 @@ class WorkoutViewModel(
     }
 
     fun startRestTimer(seconds: Int, label: String = "") = timerManager.start(seconds, label)
+    fun startIntervalTimer(
+        mode: TimerMode,
+        workSeconds: Int,
+        restSeconds: Int,
+        totalRounds: Int,
+        label: String = ""
+    ) = timerManager.startInterval(mode, workSeconds, restSeconds, totalRounds, label)
+
     fun pauseOrResumeRestTimer() = timerManager.pauseOrResume()
     fun adjustRestTimer(deltaSeconds: Int) = timerManager.adjustSeconds(deltaSeconds)
     fun skipRestTimer() = timerManager.skip()
 
     companion object {
-        fun factory(container: AppContainer): ViewModelProvider.Factory =
+        fun factory(appContext: Context, container: AppContainer): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
                     return WorkoutViewModel(
+                        appContext = appContext.applicationContext,
                         repository = container.repository,
                         preferences = container.preferences,
-                        timerManager = container.timerManager
+                        timerManager = container.timerManager,
+                        healthSyncManager = container.healthSyncManager
                     ) as T
                 }
             }

@@ -94,4 +94,26 @@ class AiRoutineCodecTest {
         val result = AiRoutineCodec.parseAndValidate("not valid json at all", sampleCatalog)
         assertTrue(result is AiParseResult.Error)
     }
+
+    @Test
+    fun `parseAndValidate preserves valid supersetGroup and ignores out of range values`() {
+        val raw = """
+            {
+              "schemaVersion": 1,
+              "routines": [
+                {
+                  "name": "Arms Superset",
+                  "exercises": [
+                    { "name": "Barbell Bench Press", "supersetGroup": 1 },
+                    { "name": "Lat Pulldown", "supersetGroup": 99 }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        val result = AiRoutineCodec.parseAndValidate(raw, sampleCatalog) as AiParseResult.Success
+        val routine = result.routines.first()
+        assertEquals(1, routine.exercises[0].supersetGroup)
+        assertEquals(null, routine.exercises[1].supersetGroup)
+    }
 }

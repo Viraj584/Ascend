@@ -1,5 +1,6 @@
 package com.ascend.workout.ui.viewmodel
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -20,6 +21,7 @@ import com.ascend.workout.domain.model.RoutineSource
 import com.ascend.workout.domain.model.WeightUnit
 import com.ascend.workout.domain.util.RoutineSorter
 import com.ascend.workout.domain.util.WorkoutMath
+import com.ascend.workout.widget.AscendWorkoutWidget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -34,6 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class RoutinesViewModel(
+    private val appContext: Context,
     private val repository: AscendRepository,
     private val preferences: UserPreferences
 ) : ViewModel() {
@@ -119,12 +122,14 @@ class RoutinesViewModel(
                 source = RoutineSource.MANUAL,
                 items = items
             )
+            AscendWorkoutWidget.refresh(appContext)
         }
     }
 
     fun deleteRoutine(routineId: Long) {
         viewModelScope.launch {
             repository.deleteRoutine(routineId)
+            AscendWorkoutWidget.refresh(appContext)
         }
     }
 
@@ -139,7 +144,8 @@ class RoutinesViewModel(
                         targetRepMin = it.routineExercise.targetRepMin,
                         targetRepMax = it.routineExercise.targetRepMax,
                         restSeconds = it.routineExercise.restSeconds,
-                        notes = it.routineExercise.notes
+                        notes = it.routineExercise.notes,
+                        supersetGroup = it.routineExercise.supersetGroup
                     )
                 }
             repository.saveRoutine(
@@ -150,6 +156,7 @@ class RoutinesViewModel(
                 source = RoutineSource.MANUAL,
                 items = items
             )
+            AscendWorkoutWidget.refresh(appContext)
         }
     }
 
@@ -220,6 +227,7 @@ class RoutinesViewModel(
                 .filter { it.name.isNotBlank() && it.exercises.isNotEmpty() }
             if (validDrafts.isEmpty()) return@launch
             val created = repository.importAiRoutines(validDrafts)
+            AscendWorkoutWidget.refresh(appContext)
             _importFeedback.value = "Imported ${created.size} routine(s) to your plan!"
             _rawJsonInput.value = ""
             _parseResult.value = null
@@ -233,11 +241,15 @@ class RoutinesViewModel(
     }
 
     companion object {
-        fun factory(container: AppContainer): ViewModelProvider.Factory =
+        fun factory(appContext: Context, container: AppContainer): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return RoutinesViewModel(container.repository, container.preferences) as T
+                    return RoutinesViewModel(
+                        appContext = appContext.applicationContext,
+                        repository = container.repository,
+                        preferences = container.preferences
+                    ) as T
                 }
             }
     }

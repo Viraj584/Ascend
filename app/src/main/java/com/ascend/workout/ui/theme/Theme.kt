@@ -1,6 +1,9 @@
 package com.ascend.workout.ui.theme
 
+import android.app.WallpaperManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -9,11 +12,20 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ascend.workout.domain.model.AppThemeMode
 
 object AscendColors {
@@ -138,15 +150,44 @@ fun isAscendDarkTheme(themeMode: AppThemeMode): Boolean = when (themeMode) {
 @Composable
 fun AscendTheme(
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
-    dynamicColor: Boolean = false,
+    dynamicColor: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
     content: @Composable () -> Unit
 ) {
     val darkTheme = isAscendDarkTheme(themeMode)
-    val colorScheme = if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        val context = LocalContext.current
-        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    } else {
-        if (darkTheme) AscendDarkScheme else AscendLightScheme
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var paletteRevision by remember { mutableIntStateOf(0) }
+
+    if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        DisposableEffect(context, lifecycleOwner) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_START) {
+                    paletteRevision++
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+
+            val wallpaperManager = runCatching { WallpaperManager.getInstance(context) }.getOrNull()
+            val handler = Handler(Looper.getMainLooper())
+            val colorListener = WallpaperManager.OnColorsChangedListener { _, _ ->
+                paletteRevision++
+            }
+            runCatching { wallpaperManager?.addOnColorsChangedListener(colorListener, handler) }
+
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+                runCatching { wallpaperManager?.removeOnColorsChangedListener(colorListener) }
+            }
+        }
+    }
+
+    val colorScheme = remember(darkTheme, dynamicColor, configuration, paletteRevision) {
+        if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        } else {
+            if (darkTheme) AscendDarkScheme else AscendLightScheme
+        }
     }
 
     MaterialTheme(

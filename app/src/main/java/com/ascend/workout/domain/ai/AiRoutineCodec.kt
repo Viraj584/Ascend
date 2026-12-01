@@ -48,7 +48,8 @@ data class AiExerciseDto(
     val repMin: Int = 8,
     val repMax: Int = 12,
     val restSeconds: Int = 90,
-    val notes: String = ""
+    val notes: String = "",
+    val supersetGroup: Int? = null
 )
 
 data class ParsedExerciseDraft(
@@ -60,7 +61,8 @@ data class ParsedExerciseDraft(
     val targetRepMax: Int,
     val restSeconds: Int,
     val notes: String,
-    val matchedExistingId: Long?
+    val matchedExistingId: Long?,
+    val supersetGroup: Int? = null
 ) {
     val willCreateCustomExercise: Boolean get() = matchedExistingId == null
 }
@@ -220,7 +222,8 @@ object AiRoutineCodec {
                     targetRepMax = repMax,
                     restSeconds = exDto.restSeconds.coerceIn(15, 600),
                     notes = exDto.notes.trim(),
-                    matchedExistingId = matched?.id
+                    matchedExistingId = matched?.id,
+                    supersetGroup = exDto.supersetGroup?.takeIf { it in 1..6 }
                 )
             }
 

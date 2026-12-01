@@ -17,6 +17,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.ascend.workout.R
 import com.ascend.workout.data.preferences.UserPreferences
+import com.ascend.workout.domain.model.TimerMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,12 +28,23 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
+enum class IntervalPhase(val label: String) {
+    WORK("Work"),
+    REST("Rest")
+}
+
 data class RestTimerState(
     val isRunning: Boolean = false,
     val isPaused: Boolean = false,
     val totalSeconds: Int = 0,
     val remainingSeconds: Int = 0,
-    val exerciseName: String = ""
+    val exerciseName: String = "",
+    val mode: TimerMode = TimerMode.REST,
+    val phase: IntervalPhase = IntervalPhase.REST,
+    val currentRound: Int = 1,
+    val totalRounds: Int = 1,
+    val workSeconds: Int = 0,
+    val restIntervalSeconds: Int = 0
 ) {
     val isActive: Boolean get() = isRunning || isPaused
     val progress: Float
@@ -63,7 +75,38 @@ class WorkoutTimerManager(
             isPaused = false,
             totalSeconds = duration,
             remainingSeconds = duration,
-            exerciseName = exerciseName
+            exerciseName = exerciseName,
+            mode = TimerMode.REST,
+            phase = IntervalPhase.REST
+        )
+        launchTicker()
+    }
+
+    fun startInterval(
+        mode: TimerMode,
+        workSeconds: Int,
+        restSeconds: Int,
+        totalRounds: Int,
+        label: String = ""
+    ) {
+        val safeWork = workSeconds.coerceIn(10, 300)
+        val safeRest = if (mode == TimerMode.EMOM) 0 else restSeconds.coerceIn(0, 300)
+        val safeRounds = totalRounds.coerceIn(1, 30)
+        tickJob?.cancel()
+        endElapsedRealtimeMs = SystemClock.elapsedRealtime() + safeWork * 1000L
+        val title = label.ifBlank { mode.displayName }
+        _state.value = RestTimerState(
+            isRunning = true,
+            isPaused = false,
+            totalSeconds = safeWork,
+            remainingSeconds = safeWork,
+            exerciseName = title,
+            mode = mode,
+            phase = IntervalPhase.WORK,
+            currentRound = 1,
+            totalRounds = safeRounds,
+            workSeconds = safeWork,
+            restIntervalSeconds = safeRest
         )
         launchTicker()
     }
@@ -110,12 +153,26 @@ class WorkoutTimerManager(
     private fun launchTicker() {
         tickJob = scope.launch {
             while (true) {
-                val remainingMs = endElapsedRealtimeMs - SystemClock.elapsedRealtime()
+                val now = SystemClock.elapsedRealtime()
+                val remainingMs = endElapsedRealtimeMs - now
                 if (remainingMs <= 0L) {
-                    val label = _state.value.exerciseName
-                    _state.value = RestTimerState()
-                    onTimerFinished(label)
-                    break
+                    val current = _state.value
+                    if (current.mode == TimerMode.REST) {
+                        _state.value = RestTimerState()
+                        onTimerFinished(current.exerciseName, isIntervalComplete = false)
+                        break
+                    } else {
+                        val advanced = advanceIntervalPhase(current, now)
+                        if (advanced == null) {
+                            _state.value = RestTimerState()
+                            onTimerFinished(current.exerciseName, isIntervalComplete = true)
+                            break
+                        } else {
+                            playCueFeedback()
+                            _state.value = advanced
+                            continue
+                        }
+                    }
                 }
                 val sec = ((remainingMs + 999L) / 1000L).toInt()
                 val current = _state.value
@@ -129,7 +186,29 @@ class WorkoutTimerManager(
         }
     }
 
-    private fun onTimerFinished(exerciseName: String) {
+    private fun advanceIntervalPhase(current: RestTimerState, nowMs: Long): RestTimerState? {
+        return if (current.phase == IntervalPhase.WORK && current.restIntervalSeconds > 0) {
+            endElapsedRealtimeMs = nowMs + current.restIntervalSeconds * 1000L
+            current.copy(
+                phase = IntervalPhase.REST,
+                totalSeconds = current.restIntervalSeconds,
+                remainingSeconds = current.restIntervalSeconds
+            )
+        } else if (current.currentRound < current.totalRounds) {
+            val nextRound = current.currentRound + 1
+            endElapsedRealtimeMs = nowMs + current.workSeconds * 1000L
+            current.copy(
+                phase = IntervalPhase.WORK,
+                currentRound = nextRound,
+                totalSeconds = current.workSeconds,
+                remainingSeconds = current.workSeconds
+            )
+        } else {
+            null
+        }
+    }
+
+    private fun playCueFeedback() {
         val settings = preferences.settings.value
         if (settings.timerVibrationEnabled) {
             vibrateCompletion()
@@ -137,7 +216,11 @@ class WorkoutTimerManager(
         if (settings.timerSoundEnabled) {
             playBeep()
         }
-        postCompletionNotification(exerciseName)
+    }
+
+    private fun onTimerFinished(exerciseName: String, isIntervalComplete: Boolean) {
+        playCueFeedback()
+        postCompletionNotification(exerciseName, isIntervalComplete)
     }
 
     private fun vibrateCompletion() {
@@ -180,7 +263,7 @@ class WorkoutTimerManager(
         manager?.createNotificationChannel(channel)
     }
 
-    private fun postCompletionNotification(exerciseName: String) {
+    private fun postCompletionNotification(exerciseName: String, isIntervalComplete: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -188,10 +271,11 @@ class WorkoutTimerManager(
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) return
         }
-        val subtitle = if (exerciseName.isNotBlank()) {
-            "Rest complete for $exerciseName — time for your next set."
-        } else {
-            "Rest complete — time for your next set."
+        val subtitle = when {
+            isIntervalComplete && exerciseName.isNotBlank() -> "$exerciseName intervals finished!"
+            isIntervalComplete -> "EMOM / Circuit session finished!"
+            exerciseName.isNotBlank() -> "Rest complete for $exerciseName — time for your next set."
+            else -> "Rest complete — time for your next set."
         }
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)

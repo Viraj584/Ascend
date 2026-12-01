@@ -29,6 +29,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,8 +63,16 @@ private data class DraftRoutineRow(
     val sets: Int,
     val repMin: Int,
     val repMax: Int,
-    val restSeconds: Int
+    val restSeconds: Int,
+    val supersetGroup: Int? = null
 )
+
+private fun supersetLabel(group: Int?): String? = when (group) {
+    1 -> "SS A"
+    2 -> "SS B"
+    3 -> "SS C"
+    else -> null
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -226,12 +235,21 @@ fun RoutinesScreen(
 
                 Spacer(Modifier.height(10.dp))
                 ordered.forEach { item ->
+                    val ss = supersetLabel(item.routineExercise.supersetGroup)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 3.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (ss != null) {
+                            PillBadge(
+                                text = ss,
+                                backgroundColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
                         Text(
                             text = item.exercise.name,
                             style = MaterialTheme.typography.bodyMedium,
@@ -281,7 +299,8 @@ private fun RoutineEditorDialog(
                         sets = item.routineExercise.targetSets,
                         repMin = item.routineExercise.targetRepMin,
                         repMax = item.routineExercise.targetRepMax,
-                        restSeconds = item.routineExercise.restSeconds
+                        restSeconds = item.routineExercise.restSeconds,
+                        supersetGroup = item.routineExercise.supersetGroup
                     )
                 )
             }
@@ -447,6 +466,24 @@ private fun RoutineEditorDialog(
                                 modifier = Modifier.weight(1.1f)
                             )
                         }
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Superset:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            listOf<Int?>(null, 1, 2, 3).forEach { group ->
+                                FilterChip(
+                                    selected = row.supersetGroup == group,
+                                    onClick = { rows[index] = row.copy(supersetGroup = group) },
+                                    label = { Text(supersetLabel(group) ?: "None") }
+                                )
+                            }
+                        }
                     }
                 }
                 item {
@@ -475,7 +512,8 @@ private fun RoutineEditorDialog(
                                 targetSets = it.sets,
                                 targetRepMin = it.repMin,
                                 targetRepMax = maxOf(it.repMin, it.repMax),
-                                restSeconds = it.restSeconds
+                                restSeconds = it.restSeconds,
+                                supersetGroup = it.supersetGroup
                             )
                         }
                     )

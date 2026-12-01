@@ -6,12 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Progressive overload suggestions, a plate calculator and warm-up set generation in the workout logger.
+- Superset groups, drop sets, and EMOM and circuit timers.
+- On-device Health Connect sync for workout sessions and body weight.
+- A home screen widget and Quick Settings tile for opening workouts.
+- Room schema v2 and a migration that preserves existing warm-up sets.
+
+### Changed
+
+- Workout history caches set ordering. The logger synchronizes weight and rep fields without launching a coroutine per field.
+- Refreshed all six README screenshots using the starter routines on Android 17.
+
 ### Planned
-- Progressive overload suggestions derived from recent RPE and rep ranges.
-- Plate calculator and warm-up set generator.
-- Supersets, drop sets, and circuit/EMOM timers.
-- Android Health Connect and smartwatch sync.
-- Home-screen widget and Quick Settings tile.
+
+- Direct smartwatch sync.
 
 ## [1.0.1] - 2026-11-30
 
@@ -63,5 +73,6 @@ Initial release (`versionCode = 1`). First public snapshot of the offline-first 
 ### Fixed
 - Nothing (initial release).
 
-[Unreleased]: https://github.com/rushabhp-droid/Ascend/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/rushabhp-droid/Ascend/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.0.1
 [1.0.0]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.0.0

@@ -15,6 +15,8 @@ import com.ascend.workout.domain.ai.ParsedRoutineDraft
 import com.ascend.workout.domain.model.Equipment
 import com.ascend.workout.domain.model.MuscleGroup
 import com.ascend.workout.domain.model.RoutineSource
+import com.ascend.workout.domain.model.SetType
+import com.ascend.workout.domain.util.WarmupSetPlan
 import com.ascend.workout.domain.util.WorkoutMath
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
@@ -26,7 +28,8 @@ data class RoutineExerciseInput(
     val targetRepMin: Int,
     val targetRepMax: Int,
     val restSeconds: Int,
-    val notes: String = ""
+    val notes: String = "",
+    val supersetGroup: Int? = null
 )
 
 class AscendRepository(private val db: AscendDatabase) {
@@ -114,6 +117,13 @@ class AscendRepository(private val db: AscendDatabase) {
 
     fun observeRoutines(): Flow<List<RoutineWithExercises>> = routineDao.observeRoutinesWithExercises()
 
+    suspend fun getRoutinesOnce(): List<RoutineWithExercises> = routineDao.getRoutinesOnce()
+
+    suspend fun getActiveSessionOnce(): WorkoutSessionWithSets? = workoutDao.getActiveSessionOnce()
+
+    suspend fun getCompletedSessionsOnce(): List<WorkoutSessionWithSets> =
+        workoutDao.getCompletedSessionsOnce()
+
     suspend fun getRoutineById(routineId: Long): RoutineWithExercises? =
         routineDao.getRoutineWithExercises(routineId)
 
@@ -163,7 +173,8 @@ class AscendRepository(private val db: AscendDatabase) {
                 targetRepMin = item.targetRepMin.coerceIn(1, 100),
                 targetRepMax = item.targetRepMax.coerceAtLeast(item.targetRepMin).coerceIn(1, 100),
                 restSeconds = item.restSeconds.coerceIn(15, 600),
-                notes = item.notes.trim()
+                notes = item.notes.trim(),
+                supersetGroup = item.supersetGroup
             )
         }
         routineDao.insertRoutineExercises(entities)
@@ -216,7 +227,8 @@ class AscendRepository(private val db: AscendDatabase) {
                     targetRepMin = exDraft.targetRepMin,
                     targetRepMax = exDraft.targetRepMax,
                     restSeconds = exDraft.restSeconds,
-                    notes = exDraft.notes.trim()
+                    notes = exDraft.notes.trim(),
+                    supersetGroup = exDraft.supersetGroup
                 )
             }
             routineDao.insertRoutineExercises(routineExercises)
@@ -274,7 +286,9 @@ class AscendRepository(private val db: AscendDatabase) {
                         weightKg = prevMatch?.weightKg ?: 0.0,
                         reps = prevMatch?.reps ?: item.routineExercise.targetRepMin,
                         isWarmup = false,
-                        isCompleted = false
+                        isCompleted = false,
+                        setType = SetType.WORKING,
+                        supersetGroup = item.routineExercise.supersetGroup
                     )
                 )
             }
@@ -313,22 +327,112 @@ class AscendRepository(private val db: AscendDatabase) {
     suspend fun addSetToExerciseInSession(
         sessionId: Long,
         exerciseId: Long,
-        exerciseOrder: Int
+        exerciseOrder: Int,
+        setType: SetType = SetType.WORKING
     ) = db.withTransaction {
         val existingSets = workoutDao.getSetsForSession(sessionId)
             .filter { it.exerciseId == exerciseId && it.exerciseOrder == exerciseOrder }
         val nextSetNumber = (existingSets.maxOfOrNull { it.setNumber } ?: 0) + 1
         val templateSet = existingSets.lastOrNull()
+        val initialWeightKg = if (setType == SetType.DROP_SET && (templateSet?.weightKg ?: 0.0) > 0.0) {
+            kotlin.math.round((templateSet!!.weightKg * 0.8) * 2.0) / 2.0
+        } else {
+            templateSet?.weightKg ?: 0.0
+        }
         workoutDao.insertSet(
             WorkoutSetEntity(
                 sessionId = sessionId,
                 exerciseId = exerciseId,
                 exerciseOrder = exerciseOrder,
                 setNumber = nextSetNumber,
-                weightKg = templateSet?.weightKg ?: 0.0,
-                reps = templateSet?.reps ?: 8
+                weightKg = initialWeightKg,
+                reps = templateSet?.reps ?: 8,
+                isWarmup = setType == SetType.WARMUP,
+                setType = setType,
+                supersetGroup = templateSet?.supersetGroup
             )
         )
+    }
+
+    suspend fun insertWarmupSets(
+        sessionId: Long,
+        exerciseId: Long,
+        exerciseOrder: Int,
+        warmups: List<WarmupSetPlan>
+    ) = db.withTransaction {
+        if (warmups.isEmpty()) return@withTransaction
+        val existing = workoutDao.getSetsForSession(sessionId)
+            .filter { it.exerciseId == exerciseId && it.exerciseOrder == exerciseOrder }
+            .sortedBy { it.setNumber }
+        val supersetGroup = existing.firstOrNull()?.supersetGroup
+
+        // Remove existing uncompleted warmups so re-generating doesn't stack stale warmups
+        existing.filter { (it.isWarmup || it.setType == SetType.WARMUP) && !it.isCompleted }
+            .forEach { workoutDao.deleteSetById(it.id) }
+
+        val remaining = workoutDao.getSetsForSession(sessionId)
+            .filter { it.exerciseId == exerciseId && it.exerciseOrder == exerciseOrder }
+            .sortedBy { it.setNumber }
+
+        val completedWarmups = remaining.filter { it.isWarmup || it.setType == SetType.WARMUP }
+        val nonWarmups = remaining.filterNot { it.isWarmup || it.setType == SetType.WARMUP }
+
+        val baseSetNum = completedWarmups.size
+        val warmupEntities = warmups.mapIndexed { idx, plan ->
+            WorkoutSetEntity(
+                sessionId = sessionId,
+                exerciseId = exerciseId,
+                exerciseOrder = exerciseOrder,
+                setNumber = baseSetNum + idx + 1,
+                weightKg = plan.weightKg.coerceAtLeast(0.0),
+                reps = plan.reps.coerceAtLeast(1),
+                isWarmup = true,
+                setType = SetType.WARMUP,
+                supersetGroup = supersetGroup
+            )
+        }
+        if (warmupEntities.isNotEmpty()) {
+            workoutDao.insertSets(warmupEntities)
+        }
+        val shiftStart = baseSetNum + warmupEntities.size
+        nonWarmups.forEachIndexed { idx, set ->
+            val targetNumber = shiftStart + idx + 1
+            if (set.setNumber != targetNumber) {
+                workoutDao.updateSet(set.copy(setNumber = targetNumber))
+            }
+        }
+    }
+
+    suspend fun applyOverloadToUncompletedSets(
+        sessionId: Long,
+        exerciseId: Long,
+        exerciseOrder: Int,
+        suggestedWeightKg: Double,
+        suggestedReps: Int
+    ) = db.withTransaction {
+        val sets = workoutDao.getSetsForSession(sessionId).filter {
+            it.exerciseId == exerciseId &&
+                it.exerciseOrder == exerciseOrder &&
+                !it.isCompleted &&
+                !it.isWarmup &&
+                it.setType == SetType.WORKING
+        }
+        sets.forEach { set ->
+            workoutDao.updateSet(
+                set.copy(
+                    weightKg = suggestedWeightKg.coerceAtLeast(0.0),
+                    reps = suggestedReps.coerceAtLeast(1)
+                )
+            )
+        }
+    }
+
+    suspend fun setExerciseSupersetGroup(
+        sessionId: Long,
+        exerciseOrder: Int,
+        supersetGroup: Int?
+    ) = db.withTransaction {
+        workoutDao.updateExerciseSupersetGroup(sessionId, exerciseOrder, supersetGroup)
     }
 
     suspend fun updateSetValues(
@@ -336,13 +440,14 @@ class AscendRepository(private val db: AscendDatabase) {
         weightKg: Double,
         reps: Int,
         rpe: Float?,
-        isWarmup: Boolean
+        setType: SetType
     ) {
         val updated = set.copy(
             weightKg = weightKg.coerceAtLeast(0.0),
             reps = reps.coerceAtLeast(0),
             rpe = rpe?.coerceIn(5.0f, 10.0f),
-            isWarmup = isWarmup
+            isWarmup = setType == SetType.WARMUP,
+            setType = setType
         )
         workoutDao.updateSet(updated)
     }
@@ -416,6 +521,8 @@ class AscendRepository(private val db: AscendDatabase) {
 
     fun observeBodyMetrics(): Flow<List<BodyMetricEntity>> = bodyMetricDao.observeAll()
 
+    suspend fun getBodyMetricsOnce(): List<BodyMetricEntity> = bodyMetricDao.getAllOnce()
+
     suspend fun logBodyMetric(
         weightKg: Double?,
         bodyFatPercent: Float?,
@@ -423,11 +530,12 @@ class AscendRepository(private val db: AscendDatabase) {
         chestCm: Double?,
         armCm: Double?,
         thighCm: Double?,
-        notes: String
+        notes: String,
+        recordedAtMillis: Long = System.currentTimeMillis()
     ): Long {
         return bodyMetricDao.insert(
             BodyMetricEntity(
-                recordedAt = System.currentTimeMillis(),
+                recordedAt = recordedAtMillis,
                 weightKg = weightKg,
                 bodyFatPercent = bodyFatPercent,
                 waistCm = waistCm,
