@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Planned
+
+- Direct smartwatch sync.
+
+## [1.1.0] - 2026-12-01
+
 ### Added
 
 - Progressive overload suggestions, a plate calculator and warm-up set generation in the workout logger.
@@ -18,10 +24,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Workout history caches set ordering. The logger synchronizes weight and rep fields without launching a coroutine per field.
 - Refreshed all six README screenshots using the starter routines on Android 17.
-
-### Planned
-
-- Direct smartwatch sync.
 
 ## [1.0.1] - 2026-11-30
 
@@ -73,6 +75,7 @@ Initial release (`versionCode = 1`). First public snapshot of the offline-first 
 ### Fixed
 - Nothing (initial release).
 
-[Unreleased]: https://github.com/rushabhp-droid/Ascend/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/rushabhp-droid/Ascend/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.1.0
 [1.0.1]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.0.1
 [1.0.0]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.0.0

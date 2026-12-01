@@ -2,7 +2,7 @@
 
 **Ascend** (`com.ascend.workout`) is a 100% offline-first Native Android gym workout tracker built with **Kotlin**, **Jetpack Compose (Material 3)**, **Room**, and **Kotlinx Serialization**. Designed around a minimal, warm-charcoal Material You dark UI, it pairs zero-friction set logging with an **AI Prompt → JSON Routine Importer** so you can generate custom splits with any external LLM without accounts, subscriptions, or network permissions.
 
-The Phase 2 features and screenshots below reflect the unreleased source build. See the [changelog](CHANGELOG.md) for the changes since 1.0.1. For the published release, install the signed APK on Android 9 or newer. Version 1.0.1 updates the published 1.0.0 release in place and keeps your workout history. [Download Ascend 1.0.1](https://github.com/rushabhp-droid/Ascend/releases/download/v1.0.1/Ascend-1.0.1.apk)
+Ascend 1.1.0 adds the workout tools, Health Connect integration, and shortcuts shown below. Install the signed APK on Android 9 or newer to update an existing release installation. [Download Ascend 1.1.0](https://github.com/rushabhp-droid/Ascend/releases/download/v1.1.0/Ascend-1.1.0.apk) · [Changelog](CHANGELOG.md)
 
 ---
 
