@@ -10,6 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Direct smartwatch sync.
 
+## [1.4.1] - 2026-12-02
+
+### Changed
+
+- Move exercise grouping, workout totals, and session history summaries off the Compose UI thread. Set edits now refresh overload suggestions only when their inputs change.
+- Avoid rebuilding the dynamic color palette when returning to the app with the same wallpaper colors.
+- Bundle an Android baseline profile so the runtime can precompile startup, workout logging, and progress screen code.
+
 ## [1.4.0] - 2026-12-02
 
 ### Added
@@ -144,7 +152,8 @@ Initial release (`versionCode = 1`). First public snapshot of the offline-first 
 ### Fixed
 - Nothing (initial release).
 
-[Unreleased]: https://github.com/rushabhp-droid/Ascend/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/rushabhp-droid/Ascend/compare/v1.4.1...HEAD
+[1.4.1]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.4.1
 [1.4.0]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.4.0
 [1.3.1]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.3.1
 [1.3.0]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.3.0

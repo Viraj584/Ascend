@@ -65,6 +65,9 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
+private val WATER_INTERVAL_OPTIONS = listOf(60, 90, 120, 180)
+private val WORKOUT_DURATION_OPTIONS = listOf(30, 60, 90, 120)
+
 @Composable
 fun HydrationTrackerCard(
     todayTotalMl: Int,
@@ -262,9 +265,6 @@ fun WaterCalculatorAndReminderSheetContent(
         }
     }
 
-    val intervalOptions = listOf(60, 90, 120, 180)
-    val durationOptions = listOf(30, 60, 90, 120)
-
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -334,7 +334,7 @@ fun WaterCalculatorAndReminderSheetContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    durationOptions.forEach { mins ->
+                    WORKOUT_DURATION_OPTIONS.forEach { mins ->
                         FilterChip(
                             selected = workoutMinutes == mins,
                             onClick = { workoutMinutes = mins },
@@ -491,7 +491,7 @@ fun WaterCalculatorAndReminderSheetContent(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                intervalOptions.forEach { mins ->
+                WATER_INTERVAL_OPTIONS.forEach { mins ->
                     val label = if (mins % 60 == 0) "${mins / 60}h" else "${mins}m"
                     FilterChip(
                         selected = settings.waterReminderIntervalMinutes == mins,

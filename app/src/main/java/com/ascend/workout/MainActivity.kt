@@ -35,12 +35,13 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -87,6 +88,9 @@ private sealed class TopTab(
     data object Progress : TopTab("progress", "Progress", Icons.Rounded.Insights)
 }
 
+private val TOP_TABS = listOf(TopTab.Workout, TopTab.Routines, TopTab.Exercises, TopTab.Progress)
+private val TOP_TAB_ROUTES = TOP_TABS.mapTo(HashSet()) { it.route }
+
 private const val ROUTE_AI_WIZARD = "ai_wizard"
 private const val ROUTE_ONBOARDING = "onboarding_setup"
 private const val ROUTE_PROFILE_EDIT = "profile_edit"
@@ -128,13 +132,12 @@ class MainActivity : FragmentActivity() {
             val launchCommand by _launchCommand.collectAsStateWithLifecycle()
             val useDarkTheme = isAscendDarkTheme(settings.themeMode)
 
-            DisposableEffect(isLocked, settings.appLockEnabled) {
+            SideEffect(isLocked, settings.appLockEnabled) {
                 if (isLocked || settings.appLockEnabled) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 } else {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 }
-                onDispose {}
             }
 
             LaunchedEffect(settings.appLockEnabled) {
@@ -147,7 +150,7 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            DisposableEffect(useDarkTheme) {
+            SideEffect(useDarkTheme) {
                 enableEdgeToEdge(
                     statusBarStyle = if (useDarkTheme) {
                         SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -160,7 +163,6 @@ class MainActivity : FragmentActivity() {
                         SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
                     }
                 )
-                onDispose {}
             }
 
             AscendTheme(
@@ -357,15 +359,14 @@ private fun AscendRootApp(
         }
     }
 
-    val tabs = listOf(TopTab.Workout, TopTab.Routines, TopTab.Exercises, TopTab.Progress)
-    val showBottomBar = currentRoute in tabs.map { it.route }
+    val showBottomBar = currentRoute in TOP_TAB_ROUTES
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             if (showBottomBar) {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                    tabs.forEach { tab ->
+                    TOP_TABS.forEach { tab ->
                         val selected = currentRoute == tab.route
                         NavigationBarItem(
                             selected = selected,

@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -61,17 +62,25 @@ fun AppLockScreen(
     val activity = context as? FragmentActivity
     val scope = rememberCoroutineScope()
 
-    val biometricAvailable = remember(context, biometricEnabled) {
-        biometricEnabled &&
-            activity != null &&
-            appLockManager.getBiometricCapability(context) == BiometricCapability.AVAILABLE
+    val biometricAvailable by produceState(initialValue = false, context, biometricEnabled, activity) {
+        value = if (biometricEnabled && activity != null) {
+            withContext(Dispatchers.IO) {
+                appLockManager.getBiometricCapability(context) == BiometricCapability.AVAILABLE
+            }
+        } else {
+            false
+        }
     }
 
     var pin by remember { mutableStateOf("") }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isError by remember { mutableStateOf(false) }
-    var lockoutSeconds by remember { mutableIntStateOf(pinCooldownSeconds()) }
+    var lockoutSeconds by remember { mutableIntStateOf(0) }
     var isVerifying by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        lockoutSeconds = withContext(Dispatchers.IO) { pinCooldownSeconds() }
+    }
 
     fun triggerBiometric() {
         val hostActivity = activity ?: return
@@ -102,7 +111,7 @@ fun AppLockScreen(
     LaunchedEffect(lockoutSeconds) {
         if (lockoutSeconds > 0) {
             delay(1000L)
-            lockoutSeconds = pinCooldownSeconds()
+            lockoutSeconds = withContext(Dispatchers.IO) { pinCooldownSeconds() }
         }
     }
 
@@ -112,7 +121,10 @@ fun AppLockScreen(
         val candidate = pin
         isVerifying = true
         scope.launch {
-            val matched = withContext(Dispatchers.Default) { verifyPin(candidate) }
+            val (matched, nextCooldown) = withContext(Dispatchers.Default) {
+                val ok = verifyPin(candidate)
+                ok to if (ok) 0 else pinCooldownSeconds()
+            }
             isVerifying = false
             if (matched) {
                 pin = ""
@@ -120,8 +132,8 @@ fun AppLockScreen(
             } else {
                 pin = ""
                 isError = true
-                lockoutSeconds = pinCooldownSeconds()
-                if (lockoutSeconds > 0) {
+                lockoutSeconds = nextCooldown
+                if (nextCooldown > 0) {
                     statusMessage = "Too many attempts. Try fingerprint or wait 30s."
                 } else {
                     statusMessage = "Incorrect PIN. Try again."
@@ -278,24 +290,19 @@ fun AppLockScreen(
                     if (pin.isEmpty()) {
                         Spacer(Modifier.size(68.dp))
                     } else {
-                        Column(
-                            modifier = Modifier.width(68.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                        FilledTonalIconButton(
+                            onClick = {
+                                if (pin.isNotEmpty()) {
+                                    pin = pin.dropLast(1)
+                                    isError = false
+                                }
+                            },
+                            modifier = Modifier.size(68.dp)
                         ) {
-                            FilledTonalIconButton(
-                                onClick = {
-                                    if (pin.isNotEmpty()) {
-                                        pin = pin.dropLast(1)
-                                        isError = false
-                                    }
-                                },
-                                modifier = Modifier.size(68.dp)
-                            ) {
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.Backspace,
-                                    contentDescription = "Delete digit"
-                                )
-                            }
+                            Icon(
+                                Icons.AutoMirrored.Rounded.Backspace,
+                                contentDescription = "Delete digit"
+                            )
                         }
                     }
                 }

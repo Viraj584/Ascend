@@ -140,6 +140,10 @@ private val AscendTypography = Typography(
     )
 )
 
+private val MainHandler by lazy(LazyThreadSafetyMode.NONE) {
+    Handler(Looper.getMainLooper())
+}
+
 @Composable
 fun isAscendDarkTheme(themeMode: AppThemeMode): Boolean = when (themeMode) {
     AppThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -161,19 +165,29 @@ fun AscendTheme(
 
     if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         DisposableEffect(context, lifecycleOwner) {
+            val wallpaperManager = runCatching { WallpaperManager.getInstance(context) }.getOrNull()
+            var lastWallpaperColors = runCatching {
+                wallpaperManager?.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+            }.getOrNull()
+
             val observer = LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_START) {
-                    paletteRevision++
+                    val currentColors = runCatching {
+                        wallpaperManager?.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+                    }.getOrNull()
+                    if (currentColors != lastWallpaperColors) {
+                        lastWallpaperColors = currentColors
+                        paletteRevision++
+                    }
                 }
             }
             lifecycleOwner.lifecycle.addObserver(observer)
 
-            val wallpaperManager = runCatching { WallpaperManager.getInstance(context) }.getOrNull()
-            val handler = Handler(Looper.getMainLooper())
-            val colorListener = WallpaperManager.OnColorsChangedListener { _, _ ->
+            val colorListener = WallpaperManager.OnColorsChangedListener { colors, _ ->
+                lastWallpaperColors = colors
                 paletteRevision++
             }
-            runCatching { wallpaperManager?.addOnColorsChangedListener(colorListener, handler) }
+            runCatching { wallpaperManager?.addOnColorsChangedListener(colorListener, MainHandler) }
 
             onDispose {
                 lifecycleOwner.lifecycle.removeObserver(observer)

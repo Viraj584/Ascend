@@ -47,6 +47,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -71,6 +75,7 @@ import com.ascend.workout.ui.components.TrendLineChart
 import com.ascend.workout.ui.viewmodel.BodyStatsSummaryUi
 import com.ascend.workout.ui.viewmodel.ProgressAndLibraryViewModel
 import com.ascend.workout.ui.viewmodel.ProgressOverviewUi
+import com.ascend.workout.ui.viewmodel.SessionHistoryItemUi
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -162,11 +167,11 @@ fun ProgressScreen(
 
         if (selectedTab == 0) {
             val overview by viewModel.progressOverview.collectAsStateWithLifecycle()
-            val sessions by viewModel.completedSessions.collectAsStateWithLifecycle()
+            val sessionSummaries by viewModel.completedSessionSummaries.collectAsStateWithLifecycle()
             AnalyticsAndHistoryTab(
                 bodyStats = bodyStats,
                 overview = overview,
-                sessions = sessions,
+                sessionSummaries = sessionSummaries,
                 unit = settings.weightUnit,
                 onToggleDeload = viewModel::setDeloadModeEnabled,
                 onResetMesocycle = viewModel::resetMesocycleBlock,
@@ -313,7 +318,7 @@ private fun BodyStatsSummaryCard(
 private fun AnalyticsAndHistoryTab(
     bodyStats: BodyStatsSummaryUi,
     overview: ProgressOverviewUi,
-    sessions: List<WorkoutSessionWithSets>,
+    sessionSummaries: List<SessionHistoryItemUi>,
     unit: WeightUnit,
     onToggleDeload: (Boolean) -> Unit,
     onResetMesocycle: () -> Unit,
@@ -473,7 +478,7 @@ private fun AnalyticsAndHistoryTab(
             )
         }
 
-        if (sessions.isEmpty()) {
+        if (sessionSummaries.isEmpty()) {
             item(key = "empty_history", contentType = "empty_history") {
                 AscendCard {
                     Text(
@@ -484,13 +489,14 @@ private fun AnalyticsAndHistoryTab(
             }
         } else {
             items(
-                items = sessions,
-                key = { it.session.id },
+                items = sessionSummaries,
+                key = { it.sessionWithSets.session.id },
                 contentType = { "session_history" }
-            ) { sw ->
-                val durationSec = ((sw.session.finishedAt ?: sw.session.startedAt) - sw.session.startedAt) / 1000L
-                val prCount = sw.sets.count { it.set.hasAnyPr }
-                val completedSets = sw.sets.count { it.set.isCompleted }
+            ) { item ->
+                val sw = item.sessionWithSets
+                val durationSec = item.durationSeconds
+                val prCount = item.prCount
+                val completedSets = item.completedSets
                 AscendCard(modifier = Modifier.clickable { onInspectSession(sw) }) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -949,28 +955,45 @@ private fun ConsistencyHeatmapCard(consistency: ConsistencySummary) {
                     }
                 }
             }
-            consistency.heatmapWeeks.forEach { weekDays ->
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    weekDays.forEach { day ->
-                        val cellColor = when (day.intensityLevel) {
-                            3 -> MaterialTheme.colorScheme.primary
-                            2 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-                            1 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+            val surfaceHighColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            val primaryColor = MaterialTheme.colorScheme.primary
+            val level2Color = primaryColor.copy(alpha = 0.65f)
+            val level1Color = primaryColor.copy(alpha = 0.35f)
+            val weeks = consistency.heatmapWeeks
+            Spacer(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(122.dp)
+                    .drawWithCache {
+                        val cellPx = 14.dp.toPx()
+                        val gapPx = 4.dp.toPx()
+                        val corner = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                        val cellSize = Size(cellPx, cellPx)
+                        val topOffsetBase = ((size.height - (cellPx * 7 + gapPx * 6)) / 2f).coerceAtLeast(0f)
+                        onDrawBehind {
+                            val weekCount = weeks.size.coerceAtLeast(1)
+                            val colStep = (size.width - gapPx * (weekCount - 1)) / weekCount.toFloat()
+                            for (w in weeks.indices) {
+                                val weekDays = weeks[w]
+                                val cellLeft = w * (colStep + gapPx) + ((colStep - cellPx) / 2f).coerceAtLeast(0f)
+                                for (d in weekDays.indices) {
+                                    val color = when (weekDays[d].intensityLevel) {
+                                        3 -> primaryColor
+                                        2 -> level2Color
+                                        1 -> level1Color
+                                        else -> surfaceHighColor
+                                    }
+                                    drawRoundRect(
+                                        color = color,
+                                        topLeft = Offset(cellLeft, topOffsetBase + d * (cellPx + gapPx)),
+                                        size = cellSize,
+                                        cornerRadius = corner
+                                    )
+                                }
+                            }
                         }
-                        Box(
-                            modifier = Modifier
-                                .size(14.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(cellColor)
-                        )
                     }
-                }
-            }
+            )
         }
     }
 }

@@ -30,8 +30,12 @@ data class LockSecretsSnapshot(
 class LockSecretsStore(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    @Volatile
+    private var cachedSnapshot: LockSecretsSnapshot? = null
+
     @Synchronized
     fun read(): LockSecretsSnapshot {
+        cachedSnapshot?.let { return it }
         val rawLockEnabled = prefs.getBoolean(KEY_LOCK_ENABLED, false)
         val rawBio = prefs.getBoolean(KEY_LOCK_BIOMETRIC, true)
         val salt = decryptString(prefs.getString(KEY_PIN_SALT_ENC, null))
@@ -45,7 +49,7 @@ class LockSecretsStore(context: Context) {
             pinHashBase64 = hash,
             pinFailures = failures.coerceAtLeast(0),
             pinRetryAtMillis = retryAt.coerceAtLeast(0L)
-        )
+        ).also { cachedSnapshot = it }
     }
 
     @Synchronized
@@ -56,21 +60,31 @@ class LockSecretsStore(context: Context) {
         biometricEnabled: Boolean,
         useCommit: Boolean = false
     ) {
+        val current = read()
         prefs.edit(commit = useCommit) {
             putBoolean(KEY_LOCK_ENABLED, appLockEnabled)
             putBoolean(KEY_LOCK_BIOMETRIC, biometricEnabled)
             putString(KEY_PIN_SALT_ENC, encryptString(saltBase64))
             putString(KEY_PIN_HASH_ENC, encryptString(hashBase64))
         }
+        cachedSnapshot = current.copy(
+            appLockEnabled = appLockEnabled,
+            biometricEnabled = biometricEnabled,
+            pinSaltBase64 = saltBase64,
+            pinHashBase64 = hashBase64
+        )
     }
 
     @Synchronized
     fun setBiometricEnabled(enabled: Boolean) {
+        val current = read()
         prefs.edit { putBoolean(KEY_LOCK_BIOMETRIC, enabled) }
+        cachedSnapshot = current.copy(biometricEnabled = enabled)
     }
 
     @Synchronized
     fun savePinRetryState(failures: Int, retryAtMillis: Long, useCommit: Boolean = false) {
+        val current = read()
         // Synchronous commit preserves failed-attempt counts and cooldown deadlines across immediate process death.
         prefs.edit(commit = useCommit) {
             if (failures > 0) {
@@ -84,10 +98,15 @@ class LockSecretsStore(context: Context) {
                 remove(KEY_PIN_RETRY_AT_ENC)
             }
         }
+        cachedSnapshot = current.copy(
+            pinFailures = failures.coerceAtLeast(0),
+            pinRetryAtMillis = retryAtMillis.coerceAtLeast(0L)
+        )
     }
 
     @Synchronized
     fun clearAll() {
+        val current = cachedSnapshot ?: LockSecretsSnapshot()
         prefs.edit {
             putBoolean(KEY_LOCK_ENABLED, false)
             remove(KEY_PIN_SALT_ENC)
@@ -95,6 +114,10 @@ class LockSecretsStore(context: Context) {
             remove(KEY_PIN_FAILURES_ENC)
             remove(KEY_PIN_RETRY_AT_ENC)
         }
+        cachedSnapshot = LockSecretsSnapshot(
+            appLockEnabled = false,
+            biometricEnabled = current.biometricEnabled
+        )
     }
 
     private fun getOrCreateSecretKey(): SecretKey {

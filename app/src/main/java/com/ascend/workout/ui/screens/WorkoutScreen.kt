@@ -69,7 +69,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -117,16 +116,11 @@ import com.ascend.workout.ui.components.AscendCard
 import com.ascend.workout.ui.components.IntervalTimerSheetContent
 import com.ascend.workout.ui.components.PillBadge
 import com.ascend.workout.ui.components.PlateAndWarmupSheetContent
+import com.ascend.workout.ui.viewmodel.ActiveWorkoutUiState
 import com.ascend.workout.ui.viewmodel.FinishedWorkoutSummary
 import com.ascend.workout.ui.viewmodel.WorkoutViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
-
-private data class ExerciseGroup(
-    val order: Int,
-    val exercise: ExerciseEntity,
-    val sets: List<WorkoutSetWithExercise>
-)
 
 private data class PlateCalculatorLaunch(
     val exerciseId: Long?,
@@ -143,7 +137,7 @@ fun WorkoutScreen(
     onOpenSettings: () -> Unit,
     onOpenWaterCalculator: () -> Unit = {}
 ) {
-    val activeSession by viewModel.activeSession.collectAsStateWithLifecycle()
+    val activeWorkoutUi by viewModel.activeWorkoutUi.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val lastSummary by viewModel.lastSummary.collectAsStateWithLifecycle()
     val canSyncRoutineChanges by viewModel.canSyncRoutineChanges.collectAsStateWithLifecycle()
@@ -312,7 +306,7 @@ fun WorkoutScreen(
                 exerciseName = launch.exerciseName,
                 initialWeightKg = launch.initialWeightKg,
                 unit = settings.weightUnit,
-                canInsertWarmups = launch.exerciseId != null && launch.exerciseOrder != null && activeSession != null,
+                canInsertWarmups = launch.exerciseId != null && launch.exerciseOrder != null && activeWorkoutUi != null,
                 onApplyWarmups = { plans: List<WarmupSetPlan> ->
                     if (launch.exerciseId != null && launch.exerciseOrder != null) {
                         viewModel.insertWarmupSets(launch.exerciseId, launch.exerciseOrder, plans)
@@ -337,8 +331,8 @@ fun WorkoutScreen(
         }
     }
 
-    val currentSession = activeSession
-    if (currentSession == null) {
+    val currentWorkout = activeWorkoutUi
+    if (currentWorkout == null) {
         val routines by viewModel.routines.collectAsStateWithLifecycle()
         val readiness by viewModel.muscleReadiness.collectAsStateWithLifecycle()
         val mesocycle by viewModel.mesocycleStatus.collectAsStateWithLifecycle()
@@ -367,7 +361,7 @@ fun WorkoutScreen(
         val overloadSuggestions by viewModel.overloadSuggestions.collectAsStateWithLifecycle()
         val isRecoveredSession by viewModel.isRecoveredSession.collectAsStateWithLifecycle()
         ActiveWorkoutView(
-            sessionWithSets = currentSession,
+            workoutUi = currentWorkout,
             isRecoveredSession = isRecoveredSession,
             onDismissRecoveryBanner = viewModel::dismissRecoveryBanner,
             unit = settings.weightUnit,
@@ -850,7 +844,7 @@ private fun RestTimerBanner(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ActiveWorkoutView(
-    sessionWithSets: WorkoutSessionWithSets,
+    workoutUi: ActiveWorkoutUiState,
     isRecoveredSession: Boolean,
     onDismissRecoveryBanner: () -> Unit,
     unit: WeightUnit,
@@ -882,27 +876,12 @@ private fun ActiveWorkoutView(
     onFinishClick: () -> Unit,
     onDiscardClick: () -> Unit
 ) {
-    val grouped = remember(sessionWithSets.sets) {
-        sessionWithSets.sets
-            .groupBy { it.set.exerciseOrder to it.exercise }
-            .entries
-            .sortedBy { it.key.first }
-            .map { (key, setList) ->
-                ExerciseGroup(key.first, key.second, setList.sortedBy { it.set.setNumber })
-            }
-    }
+    val grouped = workoutUi.groups
+    val liveVolumeKg = workoutUi.liveVolumeKg
+    val completedCount = workoutUi.completedCount
 
-    val liveVolumeKg = remember(sessionWithSets.sets) {
-        sessionWithSets.sets
-            .filter { it.set.isCompleted && !it.set.isWarmup }
-            .sumOf { it.set.weightKg * it.set.reps }
-    }
-    val completedCount = remember(sessionWithSets.sets) {
-        sessionWithSets.sets.count { it.set.isCompleted }
-    }
-
-    var editingTitle by remember(sessionWithSets.session.id) {
-        mutableStateOf(sessionWithSets.session.name)
+    var editingTitle by remember(workoutUi.session.id) {
+        mutableStateOf(workoutUi.session.name)
     }
 
     Column(
@@ -984,14 +963,14 @@ private fun ActiveWorkoutView(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    SessionElapsedClock(startedAtMillis = sessionWithSets.session.startedAt)
+                    SessionElapsedClock(startedAtMillis = workoutUi.session.startedAt)
                     Text(
                         text = "Vol: ${WorkoutMath.formatWeight(liveVolumeKg, unit)}",
                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "$completedCount / ${sessionWithSets.sets.size} sets",
+                        text = "$completedCount / ${workoutUi.totalSetCount} sets",
                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1014,9 +993,9 @@ private fun ActiveWorkoutView(
         ) {
             if (isRecoveredSession) {
                 item(key = "recovery_banner", contentType = "recovery_banner") {
-                    val startLabel = remember(sessionWithSets.session.startedAt) {
+                    val startLabel = remember(workoutUi.session.startedAt) {
                         java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.US)
-                            .format(java.util.Date(sessionWithSets.session.startedAt))
+                            .format(java.util.Date(workoutUi.session.startedAt))
                     }
                     AscendCard(
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -1034,7 +1013,7 @@ private fun ActiveWorkoutView(
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
                                 Text(
-                                    text = "Recovered session started $startLabel (${sessionWithSets.sets.size} sets)",
+                                    text = "Recovered session started $startLabel (${workoutUi.totalSetCount} sets)",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
                                 )
@@ -1081,14 +1060,10 @@ private fun ActiveWorkoutView(
 
             itemsIndexed(
                 items = grouped,
-                key = { _, group -> group.sets.first().set.id },
+                key = { _, group -> group.firstSetId },
                 contentType = { _, _ -> "exercise_log_card" }
             ) { groupIndex, group ->
-                val activeWeightKg = group.sets
-                    .firstOrNull { !it.set.isWarmup && it.set.setType != SetType.WARMUP && it.set.weightKg > 0.0 }
-                    ?.set?.weightKg
-                    ?: group.sets.maxOfOrNull { it.set.weightKg }
-                    ?: 0.0
+                val activeWeightKg = group.activeWeightKg
                 ExerciseLogCard(
                     exercise = group.exercise,
                     sets = group.sets,
@@ -1585,69 +1560,54 @@ private fun SetRowItem(
         mutableStateOf(set.rpe?.let { if (it % 1f == 0f) it.toInt().toString() else it.toString() } ?: "")
     }
 
-    val synced = remember(set.id) { SyncedSetValues(set.weightKg, unit, set.reps, set.durationSeconds, set.distanceMeters) }
-    SideEffect {
+    LaunchedEffect(set.weightKg, set.reps, set.durationSeconds, set.distanceMeters, set.rpe, unit, trackingType) {
         when (trackingType) {
             ExerciseTrackingType.CARDIO -> {
-                if (synced.distanceMeters != set.distanceMeters || synced.unit != unit) {
-                    synced.distanceMeters = set.distanceMeters
-                    synced.unit = unit
-                    val meters = set.distanceMeters ?: 0.0
-                    val expected = WorkoutMath.toDisplayDistance(meters, unit)
-                    val parsed = firstColText.toDoubleOrNull()
-                    if (parsed == null && meters > 0.0) {
-                        firstColText = WorkoutMath.formatDistanceNumber(meters, unit)
-                    } else if (parsed != null && kotlin.math.abs(parsed - expected) > 0.1 && firstColText.lastOrNull() != '.') {
-                        firstColText = if (meters > 0.0) WorkoutMath.formatDistanceNumber(meters, unit) else ""
-                    }
+                val meters = set.distanceMeters ?: 0.0
+                val expected = WorkoutMath.toDisplayDistance(meters, unit)
+                val parsed = firstColText.toDoubleOrNull()
+                if (parsed == null && meters > 0.0) {
+                    firstColText = WorkoutMath.formatDistanceNumber(meters, unit)
+                } else if (parsed != null && kotlin.math.abs(parsed - expected) > 0.1 && firstColText.lastOrNull() != '.') {
+                    firstColText = if (meters > 0.0) WorkoutMath.formatDistanceNumber(meters, unit) else ""
                 }
-                if (synced.durationSeconds != set.durationSeconds) {
-                    synced.durationSeconds = set.durationSeconds
-                    val mins = (set.durationSeconds ?: 0) / 60
-                    if (mins > 0 && secondColText.toIntOrNull() != mins) {
-                        secondColText = mins.toString()
-                    }
+                val mins = (set.durationSeconds ?: 0) / 60
+                if (mins > 0 && secondColText.toIntOrNull() != mins) {
+                    secondColText = mins.toString()
                 }
             }
             ExerciseTrackingType.TIMED -> {
-                if (synced.weightKg != set.weightKg || synced.unit != unit) {
-                    synced.weightKg = set.weightKg
-                    synced.unit = unit
-                    val parsed = firstColText.toDoubleOrNull()
-                    val expected = WorkoutMath.toDisplayWeight(set.weightKg, unit)
-                    if (parsed == null && set.weightKg > 0.0) {
-                        firstColText = WorkoutMath.formatWeightNumber(set.weightKg, unit)
-                    } else if (parsed != null && kotlin.math.abs(parsed - expected) > 0.2 && firstColText.lastOrNull() != '.') {
-                        firstColText = if (set.weightKg > 0.0) WorkoutMath.formatWeightNumber(set.weightKg, unit) else ""
-                    }
+                val parsed = firstColText.toDoubleOrNull()
+                val expected = WorkoutMath.toDisplayWeight(set.weightKg, unit)
+                if (parsed == null && set.weightKg > 0.0) {
+                    firstColText = WorkoutMath.formatWeightNumber(set.weightKg, unit)
+                } else if (parsed != null && kotlin.math.abs(parsed - expected) > 0.2 && firstColText.lastOrNull() != '.') {
+                    firstColText = if (set.weightKg > 0.0) WorkoutMath.formatWeightNumber(set.weightKg, unit) else ""
                 }
-                if (synced.durationSeconds != set.durationSeconds) {
-                    synced.durationSeconds = set.durationSeconds
-                    val sec = set.durationSeconds ?: 0
-                    if (sec > 0 && secondColText.toIntOrNull() != sec) {
-                        secondColText = sec.toString()
-                    }
+                val sec = set.durationSeconds ?: 0
+                if (sec > 0 && secondColText.toIntOrNull() != sec) {
+                    secondColText = sec.toString()
                 }
             }
             ExerciseTrackingType.WEIGHT_REPS -> {
-                if (synced.weightKg != set.weightKg || synced.unit != unit) {
-                    synced.weightKg = set.weightKg
-                    synced.unit = unit
-                    val parsed = firstColText.toDoubleOrNull()
-                    val expected = WorkoutMath.toDisplayWeight(set.weightKg, unit)
-                    if (parsed == null && set.weightKg > 0.0) {
-                        firstColText = WorkoutMath.formatWeightNumber(set.weightKg, unit)
-                    } else if (parsed != null && kotlin.math.abs(parsed - expected) > 0.2 && firstColText.lastOrNull() != '.') {
-                        firstColText = if (set.weightKg > 0.0) WorkoutMath.formatWeightNumber(set.weightKg, unit) else ""
-                    }
+                val parsed = firstColText.toDoubleOrNull()
+                val expected = WorkoutMath.toDisplayWeight(set.weightKg, unit)
+                if (parsed == null && set.weightKg > 0.0) {
+                    firstColText = WorkoutMath.formatWeightNumber(set.weightKg, unit)
+                } else if (parsed != null && kotlin.math.abs(parsed - expected) > 0.2 && firstColText.lastOrNull() != '.') {
+                    firstColText = if (set.weightKg > 0.0) WorkoutMath.formatWeightNumber(set.weightKg, unit) else ""
                 }
-                if (synced.reps != set.reps) {
-                    synced.reps = set.reps
-                    if (set.reps > 0 && secondColText.toIntOrNull() != set.reps) {
-                        secondColText = set.reps.toString()
-                    }
+                if (set.reps > 0 && secondColText.toIntOrNull() != set.reps) {
+                    secondColText = set.reps.toString()
                 }
             }
+        }
+        val expectedRpe = set.rpe?.let { if (it % 1f == 0f) it.toInt().toString() else it.toString() } ?: ""
+        val parsedRpe = rpeText.toFloatOrNull()
+        if (parsedRpe == null && set.rpe != null) {
+            rpeText = expectedRpe
+        } else if (parsedRpe != null && (set.rpe == null || kotlin.math.abs(parsedRpe - set.rpe) > 0.05f) && rpeText.lastOrNull() != '.') {
+            rpeText = expectedRpe
         }
     }
 
@@ -2000,11 +1960,3 @@ private fun WorkoutSummaryDialog(
         }
     )
 }
-
-private class SyncedSetValues(
-    var weightKg: Double,
-    var unit: WeightUnit,
-    var reps: Int,
-    var durationSeconds: Int? = null,
-    var distanceMeters: Double? = null
-)

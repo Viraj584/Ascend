@@ -59,6 +59,16 @@ import com.ascend.workout.ui.components.AscendCard
 import com.ascend.workout.ui.components.PillBadge
 import com.ascend.workout.ui.viewmodel.RoutinesViewModel
 
+private val AI_GOALS = listOf(
+    "Hypertrophy (Muscle Growth)",
+    "Strength",
+    "Powerbuilding",
+    "Fat Loss & Conditioning",
+    "General Fitness"
+)
+private val AI_LEVELS = listOf("Beginner", "Intermediate", "Advanced")
+private val AI_DURATIONS = listOf(30, 45, 60, 75, 90)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AiRoutineScreen(
@@ -73,16 +83,6 @@ fun AiRoutineScreen(
 
     var showPromptPreview by remember { mutableStateOf(false) }
     var copiedBanner by remember { mutableStateOf(false) }
-
-    val goals = listOf(
-        "Hypertrophy (Muscle Growth)",
-        "Strength",
-        "Powerbuilding",
-        "Fat Loss & Conditioning",
-        "General Fitness"
-    )
-    val levels = listOf("Beginner", "Intermediate", "Advanced")
-    val durations = listOf(30, 45, 60, 75, 90)
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -132,7 +132,7 @@ fun AiRoutineScreen(
 
                     Text("Goal", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        goals.forEach { goal ->
+                        AI_GOALS.forEach { goal ->
                             FilterChip(
                                 selected = aiConfig.goal == goal,
                                 onClick = { viewModel.updateAiGoal(goal) },
@@ -144,7 +144,7 @@ fun AiRoutineScreen(
                     Spacer(Modifier.height(10.dp))
                     Text("Experience", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        levels.forEach { lvl ->
+                        AI_LEVELS.forEach { lvl ->
                             FilterChip(
                                 selected = aiConfig.experience == lvl,
                                 onClick = { viewModel.updateAiExperience(lvl) },
@@ -168,7 +168,7 @@ fun AiRoutineScreen(
                     Spacer(Modifier.height(10.dp))
                     Text("Session Duration", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        durations.forEach { mins ->
+                        AI_DURATIONS.forEach { mins ->
                             FilterChip(
                                 selected = aiConfig.sessionMinutes == mins,
                                 onClick = { viewModel.updateAiDuration(mins) },

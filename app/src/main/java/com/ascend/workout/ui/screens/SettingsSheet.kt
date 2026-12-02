@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -62,6 +63,8 @@ import com.ascend.workout.ui.viewmodel.ProgressAndLibraryViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private val REST_TIMER_OPTIONS = listOf(60, 90, 120, 150)
 
 @Composable
 fun SettingsSheetContent(
@@ -109,7 +112,9 @@ fun SettingsSheetContent(
     }
 
     val appLockManager = remember { viewModel.getAppLockManager() }
-    val biometricCapability = remember(context) { appLockManager.getBiometricCapability(context) }
+    val biometricCapability by produceState(initialValue = BiometricCapability.UNAVAILABLE, context, appLockManager) {
+        value = withContext(Dispatchers.IO) { appLockManager.getBiometricCapability(context) }
+    }
 
     var showSetupPinDialog by remember { mutableStateOf(false) }
     var showChangePinDialog by remember { mutableStateOf(false) }
@@ -202,8 +207,6 @@ fun SettingsSheetContent(
         )
     }
 
-    val restOptions = listOf(60, 90, 120, 150)
-
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -246,7 +249,7 @@ fun SettingsSheetContent(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                restOptions.forEach { sec ->
+                REST_TIMER_OPTIONS.forEach { sec ->
                     FilterChip(
                         selected = settings.defaultRestSeconds == sec,
                         onClick = { viewModel.setDefaultRestSeconds(sec) },

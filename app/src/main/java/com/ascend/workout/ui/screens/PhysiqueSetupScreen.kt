@@ -52,6 +52,15 @@ import com.ascend.workout.domain.util.WorkoutMath
 import com.ascend.workout.ui.components.AscendCard
 import com.ascend.workout.ui.viewmodel.ProgressAndLibraryViewModel
 
+private val PHYSIQUE_GOALS = listOf(
+    "Hypertrophy (Muscle Growth)",
+    "Strength",
+    "Powerbuilding",
+    "Fat Loss & Conditioning",
+    "General Fitness"
+)
+private val PHYSIQUE_LEVELS = listOf("Beginner", "Intermediate", "Advanced")
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PhysiqueSetupScreen(
@@ -93,15 +102,6 @@ fun PhysiqueSetupScreen(
     var daysPerWeek by remember(savedProfile.daysPerWeek) { mutableIntStateOf(savedProfile.daysPerWeek) }
     var equipment by remember(savedProfile.availableEquipment) { mutableStateOf(savedProfile.availableEquipment) }
     var focusNotes by remember(savedProfile.focusAndNotes) { mutableStateOf(savedProfile.focusAndNotes) }
-
-    val goals = listOf(
-        "Hypertrophy (Muscle Growth)",
-        "Strength",
-        "Powerbuilding",
-        "Fat Loss & Conditioning",
-        "General Fitness"
-    )
-    val levels = listOf("Beginner", "Intermediate", "Advanced")
 
     val fieldColors = TextFieldDefaults.colors(
         focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -320,7 +320,7 @@ fun PhysiqueSetupScreen(
                     Text("Primary Training Goal", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        goals.forEach { g ->
+                        PHYSIQUE_GOALS.forEach { g ->
                             FilterChip(
                                 selected = goal == g,
                                 onClick = { goal = g },
@@ -333,7 +333,7 @@ fun PhysiqueSetupScreen(
                     Text("Experience Level", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        levels.forEach { lvl ->
+                        PHYSIQUE_LEVELS.forEach { lvl ->
                             FilterChip(
                                 selected = experience == lvl,
                                 onClick = { experience = lvl },

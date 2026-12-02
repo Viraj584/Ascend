@@ -80,6 +80,13 @@ data class MuscleWeeklySetCount(
     val setCount: Int
 )
 
+data class SessionHistoryItemUi(
+    val sessionWithSets: WorkoutSessionWithSets,
+    val durationSeconds: Long,
+    val prCount: Int,
+    val completedSets: Int
+)
+
 data class ProgressOverviewUi(
     val totalWorkouts: Int = 0,
     val totalVolumeKg: Double = 0.0,
@@ -134,6 +141,27 @@ class ProgressAndLibraryViewModel(
     val completedSessions: StateFlow<List<WorkoutSessionWithSets>> =
         repository.observeCompletedSessions()
             .distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val completedSessionSummaries: StateFlow<List<SessionHistoryItemUi>> =
+        completedSessions
+            .map { sessions ->
+                sessions.map { sw ->
+                    var prCount = 0
+                    var completedSets = 0
+                    sw.sets.forEach { item ->
+                        if (item.set.hasAnyPr) prCount++
+                        if (item.set.isCompleted) completedSets++
+                    }
+                    SessionHistoryItemUi(
+                        sessionWithSets = sw,
+                        durationSeconds = (((sw.session.finishedAt ?: sw.session.startedAt) - sw.session.startedAt) / 1000L).coerceAtLeast(0L),
+                        prCount = prCount,
+                        completedSets = completedSets
+                    )
+                }
+            }
+            .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val bodyMetrics: StateFlow<List<BodyMetricEntity>> = repository.observeBodyMetrics()

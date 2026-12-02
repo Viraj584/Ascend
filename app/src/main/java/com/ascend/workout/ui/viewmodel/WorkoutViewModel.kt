@@ -8,8 +8,10 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.ascend.workout.data.local.entity.ExerciseEntity
 import com.ascend.workout.data.local.entity.RoutineWithExercises
+import com.ascend.workout.data.local.entity.WorkoutSessionEntity
 import com.ascend.workout.data.local.entity.WorkoutSessionWithSets
 import com.ascend.workout.data.local.entity.WorkoutSetEntity
+import com.ascend.workout.data.local.entity.WorkoutSetWithExercise
 import com.ascend.workout.data.preferences.AppSettings
 import com.ascend.workout.data.preferences.UserPreferences
 import com.ascend.workout.data.repository.AscendRepository
@@ -49,6 +51,22 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
+data class ExerciseGroupUi(
+    val order: Int,
+    val firstSetId: Long,
+    val exercise: ExerciseEntity,
+    val sets: List<WorkoutSetWithExercise>,
+    val activeWeightKg: Double
+)
+
+data class ActiveWorkoutUiState(
+    val session: WorkoutSessionEntity,
+    val totalSetCount: Int,
+    val completedCount: Int,
+    val liveVolumeKg: Double,
+    val groups: List<ExerciseGroupUi>
+)
+
 data class FinishedWorkoutSummary(
     val name: String,
     val durationSeconds: Long,
@@ -77,6 +95,49 @@ class WorkoutViewModel(
 
     val activeSession: StateFlow<WorkoutSessionWithSets?> = repository.observeActiveSession()
         .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val activeWorkoutUi: StateFlow<ActiveWorkoutUiState?> = activeSession
+        .map { session ->
+            val current = session ?: return@map null
+            var completedCount = 0
+            var liveVolumeKg = 0.0
+            current.sets.forEach { item ->
+                if (item.set.isCompleted) {
+                    completedCount++
+                    if (!item.set.isWarmup) {
+                        liveVolumeKg += item.set.weightKg * item.set.reps
+                    }
+                }
+            }
+            val groups = current.sets
+                .groupBy { it.set.exerciseOrder to it.exercise }
+                .entries
+                .sortedBy { it.key.first }
+                .map { (key, setList) ->
+                    val sortedSets = setList.sortedBy { it.set.setNumber }
+                    val activeWeightKg = sortedSets
+                        .firstOrNull { !it.set.isWarmup && it.set.setType != SetType.WARMUP && it.set.weightKg > 0.0 }
+                        ?.set?.weightKg
+                        ?: sortedSets.maxOfOrNull { it.set.weightKg }
+                        ?: 0.0
+                    ExerciseGroupUi(
+                        order = key.first,
+                        firstSetId = sortedSets.first().set.id,
+                        exercise = key.second,
+                        sets = sortedSets,
+                        activeWeightKg = activeWeightKg
+                    )
+                }
+            ActiveWorkoutUiState(
+                session = current.session,
+                totalSetCount = current.sets.size,
+                completedCount = completedCount,
+                liveVolumeKg = liveVolumeKg,
+                groups = groups
+            )
+        }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val routines: StateFlow<List<RoutineWithExercises>> = repository.observeRoutines()
@@ -141,21 +202,28 @@ class WorkoutViewModel(
     private val _previousHints = MutableStateFlow<Map<Long, List<WorkoutSetEntity>>>(emptyMap())
     val previousHints: StateFlow<Map<Long, List<WorkoutSetEntity>>> = _previousHints.asStateFlow()
 
+    private val activeOverloadTargets = activeSession
+        .map { session ->
+            session?.let { s ->
+                s.session.routineId to s.sets.map { it.exercise }.distinctBy { it.id }
+            }
+        }
+        .distinctUntilChanged()
+
     val overloadSuggestions: StateFlow<Map<Long, OverloadSuggestion>> = combine(
-        activeSession,
+        activeOverloadTargets,
         previousHints,
         routines,
         settings.map { it.weightUnit to it.deloadModeEnabled }.distinctUntilChanged()
-    ) { session, hints, routineList, (unit, deloadActive) ->
-        if (session == null) return@combine emptyMap()
-        val matchedRoutine = session.session.routineId?.let { rid ->
+    ) { targetSession, hints, routineList, (unit, deloadActive) ->
+        val (routineId, seenExercises) = targetSession ?: return@combine emptyMap()
+        val matchedRoutine = routineId?.let { rid ->
             routineList.firstOrNull { it.routine.id == rid }
         }
         val targetsByExercise = matchedRoutine?.exercises
             ?.associateBy({ it.exercise.id }, { it.routineExercise })
             .orEmpty()
 
-        val seenExercises = session.sets.map { it.exercise }.distinctBy { it.id }
         buildMap {
             seenExercises.forEach { exercise ->
                 val prev = hints[exercise.id].orEmpty()
