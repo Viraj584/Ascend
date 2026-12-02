@@ -73,6 +73,7 @@ data class ParsedExerciseDraft(
 }
 
 data class ParsedRoutineDraft(
+    val sourceIndex: Int,
     val name: String,
     val splitTag: String,
     val description: String,
@@ -266,6 +267,7 @@ object AiRoutineCodec {
             } else {
                 drafts.add(
                     ParsedRoutineDraft(
+                        sourceIndex = rIdx,
                         name = routineName,
                         splitTag = routineDto.splitTag.trim().ifBlank { "AI Plan" },
                         description = routineDto.description.trim(),

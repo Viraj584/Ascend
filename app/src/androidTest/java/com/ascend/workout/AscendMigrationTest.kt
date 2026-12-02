@@ -92,6 +92,30 @@ class AscendMigrationTest {
         migratedDb.close()
     }
 
+    @Test
+    @Throws(IOException::class)
+    fun migrate3To4_addsWaterIntakeLogsTable() {
+        helper.createDatabase(TEST_DB, 3).apply {
+            execSQL("INSERT INTO body_metrics (id, recordedAt, weightKg, notes) VALUES (1, 1000, 80.0, 'Baseline')")
+            close()
+        }
+
+        val migratedDb = helper.runMigrationsAndValidate(
+            TEST_DB,
+            4,
+            true,
+            AscendDatabase.MIGRATION_3_4
+        )
+
+        migratedDb.execSQL("INSERT INTO water_intake_logs (recordedAt, amountMl) VALUES (2000, 500)")
+        migratedDb.query("SELECT recordedAt, amountMl FROM water_intake_logs").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(2000L, cursor.getLong(0))
+            assertEquals(500, cursor.getInt(1))
+        }
+        migratedDb.close()
+    }
+
     companion object {
         private const val TEST_DB = "ascend_migration_test.db"
     }

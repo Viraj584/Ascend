@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.health.connect.client.PermissionController
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -55,6 +56,7 @@ import com.ascend.workout.data.security.BiometricCapability
 import com.ascend.workout.domain.model.AppThemeMode
 import com.ascend.workout.domain.model.WeightUnit
 import com.ascend.workout.domain.security.PinHasher
+import com.ascend.workout.domain.util.WaterCalculator
 import com.ascend.workout.health.HealthConnectStatus
 import com.ascend.workout.ui.viewmodel.ProgressAndLibraryViewModel
 import kotlinx.coroutines.Dispatchers
@@ -64,7 +66,8 @@ import kotlinx.coroutines.withContext
 @Composable
 fun SettingsSheetContent(
     viewModel: ProgressAndLibraryViewModel,
-    onEditPhysiqueProfile: () -> Unit
+    onEditPhysiqueProfile: () -> Unit,
+    onOpenWaterCalculator: () -> Unit = {}
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val healthStatus by viewModel.healthStatus.collectAsStateWithLifecycle()
@@ -121,7 +124,7 @@ fun SettingsSheetContent(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         "Found ${snapshot.exercises.size} exercise(s), ${snapshot.routines.size} routine(s), " +
-                            "${snapshot.workoutSessions.size} workout session(s), and ${snapshot.bodyMetrics.size} body metric log(s).",
+                            "${snapshot.workoutSessions.size} workout session(s), ${snapshot.bodyMetrics.size} body metric log(s), and ${snapshot.waterLogs.size} water log(s).",
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
@@ -313,6 +316,41 @@ fun SettingsSheetContent(
                 checked = settings.timerVibrationEnabled,
                 onCheckedChange = viewModel::setTimerVibrationEnabled
             )
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                "Hydration",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text("Water Intake Calculator & Reminders")
+                    val goalLabel = WaterCalculator.formatTotalVolume(settings.waterDailyGoalMl, settings.weightUnit)
+                    val reminderLabel = if (settings.waterReminderEnabled) {
+                        "Reminders every ${settings.waterReminderIntervalMinutes}m"
+                    } else {
+                        "Reminders off"
+                    }
+                    Text(
+                        text = "Goal: $goalLabel · $reminderLabel",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                FilledTonalButton(onClick = onOpenWaterCalculator) {
+                    Icon(Icons.Rounded.WaterDrop, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Configure")
+                }
+            }
         }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))

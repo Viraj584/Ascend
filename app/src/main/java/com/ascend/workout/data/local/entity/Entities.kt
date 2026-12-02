@@ -185,3 +185,13 @@ data class BodyMetricEntity(
     val thighCm: Double? = null,
     val notes: String = ""
 )
+
+@Entity(
+    tableName = "water_intake_logs",
+    indices = [Index("recordedAt")]
+)
+data class WaterIntakeEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val recordedAt: Long = System.currentTimeMillis(),
+    val amountMl: Int
+)

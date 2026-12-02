@@ -8,6 +8,7 @@ import com.ascend.workout.data.local.entity.ExerciseEntity
 import com.ascend.workout.data.local.entity.RoutineExerciseEntity
 import com.ascend.workout.data.local.entity.RoutineTemplateEntity
 import com.ascend.workout.data.local.entity.RoutineWithExercises
+import com.ascend.workout.data.local.entity.WaterIntakeEntity
 import com.ascend.workout.data.local.entity.WorkoutSessionEntity
 import com.ascend.workout.data.local.entity.WorkoutSessionWithSets
 import com.ascend.workout.data.local.entity.WorkoutSetEntity
@@ -20,6 +21,7 @@ import com.ascend.workout.domain.model.RoutineSource
 import com.ascend.workout.domain.model.SetType
 import com.ascend.workout.domain.util.PrRecalculator
 import com.ascend.workout.domain.util.WarmupSetPlan
+import com.ascend.workout.domain.util.WaterCalculator
 import com.ascend.workout.domain.util.WorkoutMath
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
@@ -39,7 +41,8 @@ data class BackupRestoreSummary(
     val exercises: Int,
     val routines: Int,
     val sessions: Int,
-    val bodyMetrics: Int
+    val bodyMetrics: Int,
+    val waterLogs: Int = 0
 )
 
 class AscendRepository(private val db: AscendDatabase) {
@@ -47,6 +50,7 @@ class AscendRepository(private val db: AscendDatabase) {
     private val routineDao = db.routineDao()
     private val workoutDao = db.workoutDao()
     private val bodyMetricDao = db.bodyMetricDao()
+    private val waterIntakeDao = db.waterIntakeDao()
 
     private val seedMutex = Mutex()
     @Volatile
@@ -778,6 +782,33 @@ class AscendRepository(private val db: AscendDatabase) {
 
     suspend fun getBodyMetricsOnce(): List<BodyMetricEntity> = bodyMetricDao.getAllOnce()
 
+    fun observeWaterIntakeForRange(
+        startInclusive: Long,
+        endExclusive: Long
+    ): Flow<List<WaterIntakeEntity>> = waterIntakeDao.observeForRange(startInclusive, endExclusive)
+
+    suspend fun getWaterLogsOnce(): List<WaterIntakeEntity> = waterIntakeDao.getAllOnce()
+
+    suspend fun logWaterIntake(
+        amountMl: Int,
+        recordedAtMillis: Long = System.currentTimeMillis()
+    ): Long {
+        val clamped = amountMl.coerceIn(
+            WaterCalculator.MIN_LOG_AMOUNT_ML,
+            WaterCalculator.MAX_LOG_AMOUNT_ML
+        )
+        return waterIntakeDao.insert(
+            WaterIntakeEntity(
+                recordedAt = recordedAtMillis,
+                amountMl = clamped
+            )
+        )
+    }
+
+    suspend fun deleteWaterIntake(id: Long) {
+        waterIntakeDao.deleteById(id)
+    }
+
     suspend fun logBodyMetric(
         weightKg: Double?,
         bodyFatPercent: Float?,
@@ -828,6 +859,7 @@ class AscendRepository(private val db: AscendDatabase) {
             workoutDao.deleteAllSessions()
             routineDao.deleteAllRoutines()
             bodyMetricDao.deleteAll()
+            waterIntakeDao.deleteAll()
             exerciseDao.deleteAll()
         }
 
@@ -996,11 +1028,28 @@ class AscendRepository(private val db: AscendDatabase) {
             recalculatePrFlagsForExerciseLocked(exId)
         }
 
+        val existingWaterTimes = waterIntakeDao.getAllOnce().map { it.recordedAt }.toMutableList()
+        var insertedWaterLogs = 0
+        snapshot.waterLogs.forEach { wl ->
+            val isDuplicate = !replaceAll && existingWaterTimes.any { kotlin.math.abs(it - wl.recordedAt) <= 1000L }
+            if (!isDuplicate && wl.amountMl > 0) {
+                waterIntakeDao.insert(
+                    WaterIntakeEntity(
+                        recordedAt = wl.recordedAt,
+                        amountMl = wl.amountMl.coerceIn(50, 5000)
+                    )
+                )
+                existingWaterTimes.add(wl.recordedAt)
+                insertedWaterLogs++
+            }
+        }
+
         BackupRestoreSummary(
             exercises = insertedExercises,
             routines = insertedRoutines,
             sessions = insertedSessions,
-            bodyMetrics = insertedMetrics
+            bodyMetrics = insertedMetrics,
+            waterLogs = insertedWaterLogs
         )
     }
 }

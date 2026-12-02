@@ -64,6 +64,7 @@ import com.ascend.workout.domain.model.WeightUnit
 import com.ascend.workout.domain.util.WorkoutMath
 import com.ascend.workout.ui.components.AscendCard
 import com.ascend.workout.ui.components.ChartPoint
+import com.ascend.workout.ui.components.HydrationTrackerCard
 import com.ascend.workout.ui.components.PillBadge
 import com.ascend.workout.ui.components.StatTile
 import com.ascend.workout.ui.components.TrendLineChart
@@ -79,12 +80,10 @@ import java.util.Locale
 fun ProgressScreen(
     viewModel: ProgressAndLibraryViewModel,
     onOpenSettings: () -> Unit,
-    onEditPhysiqueProfile: () -> Unit
+    onEditPhysiqueProfile: () -> Unit,
+    onOpenWaterCalculator: () -> Unit = {}
 ) {
-    val overview by viewModel.progressOverview.collectAsStateWithLifecycle()
     val bodyStats by viewModel.bodyStatsSummary.collectAsStateWithLifecycle()
-    val sessions by viewModel.completedSessions.collectAsStateWithLifecycle()
-    val bodyMetrics by viewModel.bodyMetrics.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -162,6 +161,8 @@ fun ProgressScreen(
         }
 
         if (selectedTab == 0) {
+            val overview by viewModel.progressOverview.collectAsStateWithLifecycle()
+            val sessions by viewModel.completedSessions.collectAsStateWithLifecycle()
             AnalyticsAndHistoryTab(
                 bodyStats = bodyStats,
                 overview = overview,
@@ -173,10 +174,23 @@ fun ProgressScreen(
                 onEditPhysiqueProfile = onEditPhysiqueProfile
             )
         } else {
+            val bodyMetrics by viewModel.bodyMetrics.collectAsStateWithLifecycle()
+            val todayWaterMl by viewModel.todayWaterTotalMl.collectAsStateWithLifecycle()
             BodyMetricsTab(
                 bodyStats = bodyStats,
                 metrics = bodyMetrics,
                 unit = settings.weightUnit,
+                todayWaterTotalMl = todayWaterMl,
+                dailyWaterGoalMl = settings.waterDailyGoalMl,
+                waterReminderEnabled = settings.waterReminderEnabled,
+                nextWaterReminderLabel = remember(
+                    settings.waterReminderEnabled,
+                    settings.waterReminderIntervalMinutes,
+                    settings.waterReminderStartHour,
+                    settings.waterReminderEndHour
+                ) { viewModel.getNextWaterReminderLabel() },
+                onQuickLogWater = viewModel::logWater,
+                onOpenWaterCalculator = onOpenWaterCalculator,
                 onOpenLogDialog = { showLogBodyDialog = true },
                 onEditPhysiqueProfile = onEditPhysiqueProfile,
                 onDeleteMetric = viewModel::deleteBodyMetric
@@ -629,6 +643,12 @@ private fun BodyMetricsTab(
     bodyStats: BodyStatsSummaryUi,
     metrics: List<BodyMetricEntity>,
     unit: WeightUnit,
+    todayWaterTotalMl: Int,
+    dailyWaterGoalMl: Int,
+    waterReminderEnabled: Boolean,
+    nextWaterReminderLabel: String?,
+    onQuickLogWater: (Int) -> Unit,
+    onOpenWaterCalculator: () -> Unit,
     onOpenLogDialog: () -> Unit,
     onEditPhysiqueProfile: () -> Unit,
     onDeleteMetric: (Long) -> Unit
@@ -659,6 +679,18 @@ private fun BodyMetricsTab(
                 stats = bodyStats,
                 unit = unit,
                 onEditProfile = onEditPhysiqueProfile
+            )
+        }
+
+        item(key = "hydration_card", contentType = "hydration_card") {
+            HydrationTrackerCard(
+                todayTotalMl = todayWaterTotalMl,
+                dailyGoalMl = dailyWaterGoalMl,
+                unit = unit,
+                reminderEnabled = waterReminderEnabled,
+                nextReminderLabel = nextWaterReminderLabel,
+                onQuickAddMl = onQuickLogWater,
+                onOpenCalculator = onOpenWaterCalculator
             )
         }
 

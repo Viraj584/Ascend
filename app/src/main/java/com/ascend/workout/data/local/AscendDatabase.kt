@@ -10,11 +10,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.ascend.workout.data.local.dao.BodyMetricDao
 import com.ascend.workout.data.local.dao.ExerciseDao
 import com.ascend.workout.data.local.dao.RoutineDao
+import com.ascend.workout.data.local.dao.WaterIntakeDao
 import com.ascend.workout.data.local.dao.WorkoutDao
 import com.ascend.workout.data.local.entity.BodyMetricEntity
 import com.ascend.workout.data.local.entity.ExerciseEntity
 import com.ascend.workout.data.local.entity.RoutineExerciseEntity
 import com.ascend.workout.data.local.entity.RoutineTemplateEntity
+import com.ascend.workout.data.local.entity.WaterIntakeEntity
 import com.ascend.workout.data.local.entity.WorkoutSessionEntity
 import com.ascend.workout.data.local.entity.WorkoutSetEntity
 
@@ -25,9 +27,10 @@ import com.ascend.workout.data.local.entity.WorkoutSetEntity
         RoutineExerciseEntity::class,
         WorkoutSessionEntity::class,
         WorkoutSetEntity::class,
-        BodyMetricEntity::class
+        BodyMetricEntity::class,
+        WaterIntakeEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -36,6 +39,7 @@ abstract class AscendDatabase : RoomDatabase() {
     abstract fun routineDao(): RoutineDao
     abstract fun workoutDao(): WorkoutDao
     abstract fun bodyMetricDao(): BodyMetricDao
+    abstract fun waterIntakeDao(): WaterIntakeDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -62,6 +66,17 @@ abstract class AscendDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `water_intake_logs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `recordedAt` INTEGER NOT NULL, `amountMl` INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_water_intake_logs_recordedAt` ON `water_intake_logs` (`recordedAt`)"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: AscendDatabase? = null
 
@@ -72,7 +87,7 @@ abstract class AscendDatabase : RoomDatabase() {
                     AscendDatabase::class.java,
                     "ascend_workout.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
                     .build()
                     .also { INSTANCE = it }

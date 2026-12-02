@@ -12,6 +12,7 @@ import com.ascend.workout.data.local.entity.ExerciseEntity
 import com.ascend.workout.data.local.entity.RoutineExerciseEntity
 import com.ascend.workout.data.local.entity.RoutineTemplateEntity
 import com.ascend.workout.data.local.entity.RoutineWithExercises
+import com.ascend.workout.data.local.entity.WaterIntakeEntity
 import com.ascend.workout.data.local.entity.WorkoutSessionEntity
 import com.ascend.workout.data.local.entity.WorkoutSessionWithSets
 import com.ascend.workout.data.local.entity.WorkoutSetEntity
@@ -221,5 +222,25 @@ interface BodyMetricDao {
     suspend fun deleteById(id: Long)
 
     @Query("DELETE FROM body_metrics")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface WaterIntakeDao {
+    @Query(
+        "SELECT * FROM water_intake_logs WHERE recordedAt >= :startInclusive AND recordedAt < :endExclusive ORDER BY recordedAt DESC"
+    )
+    fun observeForRange(startInclusive: Long, endExclusive: Long): Flow<List<WaterIntakeEntity>>
+
+    @Query("SELECT * FROM water_intake_logs ORDER BY recordedAt DESC")
+    suspend fun getAllOnce(): List<WaterIntakeEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(entry: WaterIntakeEntity): Long
+
+    @Query("DELETE FROM water_intake_logs WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM water_intake_logs")
     suspend fun deleteAll()
 }

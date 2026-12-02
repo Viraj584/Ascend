@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -108,7 +109,7 @@ fun AiRoutineScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Step 1: Guided Prompt Builder
-            item {
+            item(key = "configuration", contentType = "configuration") {
                 AscendCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         PillBadge(
@@ -221,7 +222,7 @@ fun AiRoutineScreen(
             }
 
             // Step 2: Copy Prompt
-            item {
+            item(key = "prompt", contentType = "prompt") {
                 AscendCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         PillBadge(
@@ -296,7 +297,7 @@ fun AiRoutineScreen(
             }
 
             // Step 3: Paste JSON & Validate
-            item {
+            item(key = "json_input", contentType = "json_input") {
                 AscendCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         PillBadge(
@@ -352,7 +353,7 @@ fun AiRoutineScreen(
             // Parsed Output Preview or Error
             when (val result = parseResult) {
                 is AiParseResult.Error -> {
-                    item {
+                    item(key = "parse_error", contentType = "parse_error") {
                         AscendCard(
                             containerColor = MaterialTheme.colorScheme.errorContainer,
                             borderColor = MaterialTheme.colorScheme.error
@@ -369,7 +370,7 @@ fun AiRoutineScreen(
                 }
                 is AiParseResult.Success -> {
                     if (result.warnings.isNotEmpty()) {
-                        item {
+                        item(key = "warnings", contentType = "warnings") {
                             AscendCard(
                                 containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                                 borderColor = MaterialTheme.colorScheme.tertiary
@@ -384,73 +385,75 @@ fun AiRoutineScreen(
                             }
                         }
                     }
-                    result.routines.forEachIndexed { rIdx, draft ->
-                        item(key = "draft_$rIdx") {
-                            AscendCard {
-                                OutlinedTextField(
-                                    value = draft.name,
-                                    onValueChange = { viewModel.renameDraftRoutine(rIdx, it) },
-                                    label = { Text("Routine Name (${draft.splitTag})") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                if (draft.description.isNotBlank()) {
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(draft.description, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Spacer(Modifier.height(10.dp))
-                                draft.exercises.forEachIndexed { eIdx, ex ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 4.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Row(
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    ex.name,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-                                                PillBadge(
-                                                    text = if (ex.willCreateCustomExercise) "New Custom" else "Matched",
-                                                    backgroundColor = if (ex.willCreateCustomExercise) {
-                                                        MaterialTheme.colorScheme.tertiaryContainer
-                                                    } else {
-                                                        MaterialTheme.colorScheme.primaryContainer
-                                                    },
-                                                    contentColor = if (ex.willCreateCustomExercise) {
-                                                        MaterialTheme.colorScheme.onTertiaryContainer
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                                    }
-                                                )
-                                            }
+                    itemsIndexed(
+                        items = result.routines,
+                        key = { _, draft -> draft.sourceIndex },
+                        contentType = { _, _ -> "routine_draft" }
+                    ) { rIdx, draft ->
+                        AscendCard {
+                            OutlinedTextField(
+                                value = draft.name,
+                                onValueChange = { viewModel.renameDraftRoutine(rIdx, it) },
+                                label = { Text("Routine Name (${draft.splitTag})") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (draft.description.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(draft.description, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            draft.exercises.forEachIndexed { eIdx, ex ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
                                             Text(
-                                                "${ex.targetSets} sets × ${ex.targetRepMin}-${ex.targetRepMax} reps • ${ex.restSeconds}s rest • ${ex.muscleGroup.displayName}",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                ex.name,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            PillBadge(
+                                                text = if (ex.willCreateCustomExercise) "New Custom" else "Matched",
+                                                backgroundColor = if (ex.willCreateCustomExercise) {
+                                                    MaterialTheme.colorScheme.tertiaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.primaryContainer
+                                                },
+                                                contentColor = if (ex.willCreateCustomExercise) {
+                                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                }
                                             )
                                         }
-                                        IconButton(onClick = { viewModel.removeDraftExercise(rIdx, eIdx) }) {
-                                            Icon(
-                                                Icons.Rounded.DeleteOutline,
-                                                contentDescription = "Remove exercise",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
+                                        Text(
+                                            "${ex.targetSets} sets × ${ex.targetRepMin}-${ex.targetRepMax} reps • ${ex.restSeconds}s rest • ${ex.muscleGroup.displayName}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(onClick = { viewModel.removeDraftExercise(rIdx, eIdx) }) {
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Remove exercise",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
                             }
                         }
                     }
 
-                    item {
+                    item(key = "save", contentType = "save") {
                         Button(
                             onClick = {
                                 viewModel.saveImportedRoutines(onSaved = onBack)

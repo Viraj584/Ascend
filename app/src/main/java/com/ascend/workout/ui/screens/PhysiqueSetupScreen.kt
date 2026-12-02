@@ -217,7 +217,7 @@ fun PhysiqueSetupScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item {
+            item(key = "measurements", contentType = "measurements") {
                 AscendCard {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -315,7 +315,7 @@ fun PhysiqueSetupScreen(
                 }
             }
 
-            item {
+            item(key = "training", contentType = "training") {
                 AscendCard {
                     Text("Primary Training Goal", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
@@ -357,7 +357,7 @@ fun PhysiqueSetupScreen(
                 }
             }
 
-            item {
+            item(key = "equipment", contentType = "equipment") {
                 AscendCard {
                     Text("Available Equipment", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))

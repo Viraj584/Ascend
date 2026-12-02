@@ -18,6 +18,9 @@ class AscendApplication : Application() {
         container = AppContainer(this)
         appScope.launch {
             container.repository.ensureSeeded()
+            if (container.preferences.settings.value.waterReminderEnabled) {
+                container.waterReminderManager.syncSchedule()
+            }
         }
     }
 }

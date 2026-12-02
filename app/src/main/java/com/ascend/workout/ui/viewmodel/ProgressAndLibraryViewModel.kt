@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.ascend.workout.BuildConfig
 import com.ascend.workout.data.local.entity.BodyMetricEntity
 import com.ascend.workout.data.local.entity.ExerciseEntity
+import com.ascend.workout.data.local.entity.WaterIntakeEntity
 import com.ascend.workout.data.local.entity.WorkoutSessionWithSets
 import com.ascend.workout.data.preferences.AppSettings
 import com.ascend.workout.data.preferences.PhysiqueProfile
@@ -29,7 +30,9 @@ import com.ascend.workout.domain.model.ExerciseTrackingType
 import com.ascend.workout.domain.model.MuscleGroup
 import com.ascend.workout.domain.model.SetType
 import com.ascend.workout.domain.model.WeightUnit
+import com.ascend.workout.domain.util.WaterCalculator
 import com.ascend.workout.domain.util.WorkoutMath
+import com.ascend.workout.hydration.WaterReminderManager
 import com.ascend.workout.ui.components.ChartPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -49,6 +52,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
@@ -95,7 +99,8 @@ class ProgressAndLibraryViewModel(
     private val repository: AscendRepository,
     private val preferences: UserPreferences,
     private val appLockManager: AppLockManager,
-    private val healthSyncManager: HealthConnectSyncManager
+    private val healthSyncManager: HealthConnectSyncManager,
+    private val waterReminderManager: WaterReminderManager
 ) : ViewModel() {
 
     private val _healthStatus = MutableStateFlow(healthSyncManager.getAvailability())
@@ -134,6 +139,22 @@ class ProgressAndLibraryViewModel(
     val bodyMetrics: StateFlow<List<BodyMetricEntity>> = repository.observeBodyMetrics()
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _currentDay = MutableStateFlow(LocalDate.now())
+
+    val todayWaterLogs: StateFlow<List<WaterIntakeEntity>> = _currentDay
+        .flatMapLatest { day ->
+            val zone = ZoneId.systemDefault()
+            val start = day.atStartOfDay(zone).toInstant().toEpochMilli()
+            val end = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            repository.observeWaterIntakeForRange(start, end)
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val todayWaterTotalMl: StateFlow<Int> = todayWaterLogs
+        .map { logs -> logs.sumOf { it.amountMl } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val bodyStatsSummary: StateFlow<BodyStatsSummaryUi> = combine(
         bodyMetrics,
@@ -441,6 +462,65 @@ class ProgressAndLibraryViewModel(
         }
     }
 
+    val recommendedWaterMl: StateFlow<Int> = combine(
+        bodyStatsSummary.map { it.currentWeightKg }.distinctUntilChanged(),
+        profile.map { it.daysPerWeek }.distinctUntilChanged()
+    ) { weightKg, days ->
+        WaterCalculator.calculateDailyGoalMl(
+            weightKg = weightKg,
+            workoutDaysPerWeek = days
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        WaterCalculator.calculateDailyGoalMl(null)
+    )
+
+    fun refreshTodayWaterDate() {
+        val today = LocalDate.now()
+        if (_currentDay.value != today) {
+            _currentDay.value = today
+        }
+    }
+
+    fun logWater(amountMl: Int) {
+        refreshTodayWaterDate()
+        viewModelScope.launch {
+            repository.logWaterIntake(amountMl)
+            waterReminderManager.dismissNotification()
+        }
+    }
+
+    fun deleteWaterLog(id: Long) {
+        viewModelScope.launch {
+            repository.deleteWaterIntake(id)
+        }
+    }
+
+    fun setWaterDailyGoalMl(goalMl: Int) {
+        preferences.setWaterDailyGoalMl(goalMl)
+        if (settings.value.waterReminderEnabled) {
+            waterReminderManager.syncSchedule()
+        }
+    }
+
+    fun setWaterReminderConfig(
+        enabled: Boolean,
+        intervalMinutes: Int = settings.value.waterReminderIntervalMinutes,
+        startHour: Int = settings.value.waterReminderStartHour,
+        endHour: Int = settings.value.waterReminderEndHour
+    ) {
+        preferences.setWaterReminderConfig(
+            enabled = enabled,
+            intervalMinutes = intervalMinutes,
+            startHour = startHour,
+            endHour = endHour
+        )
+        waterReminderManager.syncSchedule()
+    }
+
+    fun getNextWaterReminderLabel(): String? = waterReminderManager.getNextReminderLabel()
+
     fun setWeightUnit(unit: WeightUnit) = preferences.setWeightUnit(unit)
     fun setDefaultRestSeconds(seconds: Int) = preferences.setDefaultRestSeconds(seconds)
     fun setTimerSoundEnabled(enabled: Boolean) = preferences.setTimerSoundEnabled(enabled)
@@ -507,12 +587,14 @@ class ProgressAndLibraryViewModel(
         val routines = repository.observeRoutines().first()
         val sessions = completedSessions.value
         val metrics = bodyMetrics.value
+        val waterLogs = repository.getWaterLogsOnce()
         DataExportCodec.encodeSnapshot(
             appVersion = BuildConfig.VERSION_NAME,
             exercises = exercises,
             routines = routines,
             sessions = sessions,
-            bodyMetrics = metrics
+            bodyMetrics = metrics,
+            waterLogs = waterLogs
         )
     }
 
@@ -539,7 +621,7 @@ class ProgressAndLibraryViewModel(
         viewModelScope.launch {
             val summary = repository.restoreBackupSnapshot(snapshot, replaceAll)
             _backupFeedback.value = "Restored ${summary.exercises} exercise(s), ${summary.routines} routine(s), " +
-                "${summary.sessions} workout(s), and ${summary.bodyMetrics} body log(s)."
+                "${summary.sessions} workout(s), ${summary.bodyMetrics} body log(s), and ${summary.waterLogs} water log(s)."
         }
     }
 
@@ -555,7 +637,8 @@ class ProgressAndLibraryViewModel(
                         repository = container.repository,
                         preferences = container.preferences,
                         appLockManager = container.appLockManager,
-                        healthSyncManager = container.healthSyncManager
+                        healthSyncManager = container.healthSyncManager,
+                        waterReminderManager = container.waterReminderManager
                     ) as T
                 }
             }

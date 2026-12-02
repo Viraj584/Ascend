@@ -2,6 +2,8 @@
     <string name="app_name">Ascend</string>
     <string name="rest_timer_channel_name">Rest Timer</string>
     <string name="rest_timer_channel_desc">Alerts when your between-set rest timer finishes</string>
+    <string name="water_reminder_channel_name">Hydration Reminders</string>
+    <string name="water_reminder_channel_desc">Periodic daytime reminders to drink water and hit your hydration target</string>
     <string name="widget_description">Shows active session status or your next scheduled workout routine for 1-tap launch.</string>
     <string name="widget_placeholder_subtitle">Tap to train</string>
     <string name="tile_label">Ascend Workout</string>

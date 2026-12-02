@@ -3,6 +3,7 @@ package com.ascend.workout.domain.export
 import com.ascend.workout.data.local.entity.BodyMetricEntity
 import com.ascend.workout.data.local.entity.ExerciseEntity
 import com.ascend.workout.data.local.entity.RoutineWithExercises
+import com.ascend.workout.data.local.entity.WaterIntakeEntity
 import com.ascend.workout.data.local.entity.WorkoutSessionWithSets
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -16,7 +17,8 @@ data class AscendBackupSnapshot(
     val exercises: List<ExportExercise> = emptyList(),
     val routines: List<ExportRoutine> = emptyList(),
     val workoutSessions: List<ExportSession> = emptyList(),
-    val bodyMetrics: List<ExportBodyMetric> = emptyList()
+    val bodyMetrics: List<ExportBodyMetric> = emptyList(),
+    val waterLogs: List<ExportWaterLog> = emptyList()
 )
 
 sealed interface BackupDecodeResult {
@@ -94,6 +96,12 @@ data class ExportBodyMetric(
     val notes: String
 )
 
+@Serializable
+data class ExportWaterLog(
+    val recordedAt: Long,
+    val amountMl: Int
+)
+
 object DataExportCodec {
     const val CURRENT_SCHEMA_VERSION = 1
 
@@ -109,7 +117,8 @@ object DataExportCodec {
         exercises: List<ExerciseEntity>,
         routines: List<RoutineWithExercises>,
         sessions: List<WorkoutSessionWithSets>,
-        bodyMetrics: List<BodyMetricEntity>
+        bodyMetrics: List<BodyMetricEntity>,
+        waterLogs: List<WaterIntakeEntity> = emptyList()
     ): String {
         val snapshot = AscendBackupSnapshot(
             schemaVersion = CURRENT_SCHEMA_VERSION,
@@ -184,6 +193,12 @@ object DataExportCodec {
                     thighCm = it.thighCm,
                     notes = it.notes
                 )
+            },
+            waterLogs = waterLogs.map {
+                ExportWaterLog(
+                    recordedAt = it.recordedAt,
+                    amountMl = it.amountMl
+                )
             }
         )
         return prettyJson.encodeToString(snapshot)
@@ -255,7 +270,10 @@ object DataExportCodec {
                     thighCm = metric.thighCm?.takeIf { it > 0.0 }
                 )
             }
-        val totalItems = validExercises.size + validRoutines.size + validSessions.size + validMetrics.size
+        val validWaterLogs = parsed.waterLogs
+            .filter { it.recordedAt > 0L && it.amountMl > 0 }
+            .map { it.copy(amountMl = it.amountMl.coerceIn(1, 5000)) }
+        val totalItems = validExercises.size + validRoutines.size + validSessions.size + validMetrics.size + validWaterLogs.size
         if (totalItems == 0) {
             return BackupDecodeResult.Error("Backup contains no restorable exercises, routines, workouts, or body logs.")
         }
@@ -264,7 +282,8 @@ object DataExportCodec {
                 exercises = validExercises,
                 routines = validRoutines,
                 workoutSessions = validSessions,
-                bodyMetrics = validMetrics
+                bodyMetrics = validMetrics,
+                waterLogs = validWaterLogs
             )
         )
     }

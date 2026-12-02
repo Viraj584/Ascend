@@ -57,6 +57,7 @@ import com.ascend.workout.domain.model.RoutineSource
 import com.ascend.workout.ui.components.AscendCard
 import com.ascend.workout.ui.components.PillBadge
 import com.ascend.workout.ui.viewmodel.RoutinesViewModel
+import kotlinx.coroutines.flow.StateFlow
 
 private data class DraftRoutineRow(
     val rowId: String = java.util.UUID.randomUUID().toString(),
@@ -83,7 +84,6 @@ fun RoutinesScreen(
     onOpenAiWizard: () -> Unit
 ) {
     val routines by viewModel.routines.collectAsStateWithLifecycle()
-    val exercises by viewModel.exercises.collectAsStateWithLifecycle()
 
     var editingRoutine by remember { mutableStateOf<RoutineWithExercises?>(null) }
     var showEditor by remember { mutableStateOf(false) }
@@ -91,7 +91,7 @@ fun RoutinesScreen(
     if (showEditor) {
         RoutineEditorDialog(
             initial = editingRoutine,
-            allExercises = exercises,
+            allExercises = viewModel.exercises,
             onDismiss = {
                 showEditor = false
                 editingRoutine = null
@@ -284,7 +284,7 @@ fun RoutinesScreen(
 @Composable
 private fun RoutineEditorDialog(
     initial: RoutineWithExercises?,
-    allExercises: List<ExerciseEntity>,
+    allExercises: StateFlow<List<ExerciseEntity>>,
     onDismiss: () -> Unit,
     onSave: (String, String, String, List<RoutineExerciseInput>) -> Unit
 ) {
@@ -315,7 +315,7 @@ private fun RoutineEditorDialog(
             containerColor = MaterialTheme.colorScheme.surfaceContainer
         ) {
             ExercisePickerSheetContent(
-                exercises = allExercises,
+                exercises = allExercises.collectAsStateWithLifecycle().value,
                 onSelect = { ex ->
                     rows.add(
                         DraftRoutineRow(

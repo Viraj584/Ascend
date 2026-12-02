@@ -2,7 +2,7 @@
 
 **Ascend** (`com.ascend.workout`) is a 100% offline-first Native Android gym workout tracker built with **Kotlin**, **Jetpack Compose (Material 3)**, **Room**, and **Kotlinx Serialization**. Designed around a minimal, warm-charcoal Material You dark UI, it pairs zero-friction set logging with an **AI Prompt → JSON Routine Importer** so you can generate custom splits with any external LLM without accounts, subscriptions, or network permissions.
 
-Ascend 1.3.1 adds themed launcher icons and updates widget sizing for Android 12 and newer. Install the signed APK on Android 9 or newer to update an existing release installation. [Download Ascend 1.3.1](https://github.com/rushabhp-droid/Ascend/releases/download/v1.3.1/Ascend-1.3.1.apk) · [Changelog](CHANGELOG.md)
+Ascend 1.4.0 adds daily water logging, a hydration goal calculator, and optional reminders. Install the signed APK on Android 9 or newer to update an existing release installation. [Download Ascend 1.4.0](https://github.com/rushabhp-droid/Ascend/releases/download/v1.4.0/Ascend-1.4.0.apk) · [Changelog](CHANGELOG.md)
 
 ---
 
@@ -12,11 +12,15 @@ Captured on an Android 17 emulator using the starter routines. Tap an image to v
 
 | Workout | Live workout | Progress |
 | :---: | :---: | :---: |
-| [![Workout home with options to start an empty session or a Push/Pull/Legs routine](docs/screenshots/workout.webp)](docs/screenshots/workout.webp) | [![Push Day workout with one completed bench press set and an active rest timer](docs/screenshots/logger.webp)](docs/screenshots/logger.webp) | [![Progress after one workout with 200 kg of volume and one weekly chest set](docs/screenshots/progress.webp)](docs/screenshots/progress.webp) |
+| [![Workout home with a water-drop shortcut and starter Push/Pull/Legs routines](docs/screenshots/workout.webp)](docs/screenshots/workout.webp) | [![Push Day workout with one completed bench press set and an active rest timer](docs/screenshots/logger.webp)](docs/screenshots/logger.webp) | [![Progress after one workout with 200 kg of volume and one weekly chest set](docs/screenshots/progress.webp)](docs/screenshots/progress.webp) |
 
 | Routine templates | AI Routine Builder | Exercise library |
 | :---: | :---: | :---: |
 | [![Push and Pull templates with exercises, set counts, and rep targets](docs/screenshots/routines.webp)](docs/screenshots/routines.webp) | [![Split configuration with goal, experience, training days, session duration, and equipment](docs/screenshots/ai-builder.webp)](docs/screenshots/ai-builder.webp) | [![Searchable exercise list with muscle group and equipment filters](docs/screenshots/exercises.webp)](docs/screenshots/exercises.webp) |
+
+| Daily hydration | Water intake calculator | Reminders and entries |
+| :---: | :---: | :---: |
+| [![Body Log with 800 ml logged toward a 3.60 L goal](docs/screenshots/hydration.webp)](docs/screenshots/hydration.webp) | [![Calculator with a 90-minute training session and a 3.60 L goal](docs/screenshots/calculator.webp)](docs/screenshots/calculator.webp) | [![Hourly reminders from 08:00 to 22:00 and a 300 ml water entry](docs/screenshots/reminders.webp)](docs/screenshots/reminders.webp) |
 
 ## Key Features
 
@@ -57,6 +61,13 @@ Captured on an Android 17 emulator using the starter routines. Tap an image to v
 - **Supersets and drop sets.** Assign exercises the same numbered group in a template or live workout. Add a drop set with an editable starting load of 80% of the preceding positive load, rounded to the nearest 0.5 kg.
 - **EMOM and circuit timers.** Set work duration and round count. EMOM repeats the work interval with no separate rest phase. Circuit mode supports a rest interval.
 
+### Hydration tracking
+
+- In **Progress → Body Log**, tap a cup to add water to today’s total. Open **Water Calculator & Reminder Settings** to log a custom amount or delete an entry. The water-drop icon on the Workout screen opens the same sheet.
+- Enter your bodyweight, choose a session duration for training days, and adjust for warm conditions. Tap **Apply Goal** to save the estimate, or enter your own daily goal. The app displays liters and milliliters or US fluid ounces according to your unit preference.
+- Enable **Hydration Reminders** to choose an interval and daytime window. With App Lock off, a reminder can log one cup directly. With App Lock on, reminders show a generic message.
+- Water entries are stored on-device in milliliters and travel with your JSON backups.
+
 ### Health Connect and workout shortcuts
 
 - In Settings, grant Health Connect access to exercise sessions and body weight. Manual sync sends up to 40 completed sessions and 50 weight entries through on-device IPC. It reads external weights from the past 30 days and counts external sessions from the past 14 days. Watch data comes through apps that write to Health Connect. Optional auto-sync exports newly finished workouts and newly logged weights.
@@ -88,19 +99,19 @@ Captured on an Android 17 emulator using the starter routines. Tap an image to v
 
 ## Architecture & Project Structure
 
-Ascend follows a clean single-activity offline-first architecture with manual DI (`AppContainer`) and canonical metric storage (`kg`, `cm`, and distance in meters) converted to/from `kg`/`lbs`, `cm`/`ft-in`, and `km`/`mi` at the ViewModel/UI boundary:
+Ascend follows a clean single-activity offline-first architecture with manual DI (`AppContainer`) and canonical metric storage (`kg`, `cm`, distance in meters, and water in milliliters) converted to/from `kg`/`lbs`, `cm`/`ft-in`, `km`/`mi`, and `ml`/`fl oz` at the ViewModel/UI boundary:
 
 ```text
 app/src/main/java/com/ascend/workout/
 ├── AscendApplication.kt             # Initializes AppContainer & seeds starter catalog
 ├── MainActivity.kt                  # Edge-to-edge NavHost, onboarding, shortcuts & App Lock
-├── di/AppContainer.kt               # Manual DI container (DB, Preferences, Repo, Timer, lock, Health Connect)
+├── di/AppContainer.kt               # Manual DI container (DB, Preferences, Repo, Timer, lock, Health Connect, hydration reminders)
 ├── data/
 │   ├── local/
-│   │   ├── AscendDatabase.kt        # Room DB (6 entities, v3 schema export enabled)
+│   │   ├── AscendDatabase.kt        # Room DB (7 entities, v4 schema export enabled)
 │   │   ├── Converters.kt            # Enum type converters, including ExerciseTrackingType
 │   │   ├── SeedData.kt              # 31 starter exercises + 3 PPL templates
-│   │   ├── dao/Daos.kt              # ExerciseDao, RoutineDao, WorkoutDao, BodyMetricDao
+│   │   ├── dao/Daos.kt              # ExerciseDao, RoutineDao, WorkoutDao, BodyMetricDao, WaterIntakeDao
 │   │   └── entity/Entities.kt       # Room entities, tracking fields & @Relation wrappers
 │   ├── preferences/UserPreferences.kt # SharedPreferences + StateFlows (settings, profile, mesocycle)
 │   ├── repository/AscendRepository.kt # Transactional DB operations, swaps, sync & PR detection
@@ -112,28 +123,30 @@ app/src/main/java/com/ascend/workout/
 │   ├── model/Enums.kt               # MuscleGroup, Equipment, SetType, ExerciseTrackingType, etc.
 │   ├── overload/OverloadAdvisor.kt  # Progression and deload suggestions
 │   ├── security/PinHasher.kt        # PBKDF2 PIN hashing and verification
-│   └── util/                        # WorkoutMath, PrRecalculator, RoutineSorter, plates, warm-ups
+│   └── util/                        # WorkoutMath, WaterCalculator, PrRecalculator, RoutineSorter, plates, warm-ups
 ├── health/HealthConnectSyncManager.kt # On-device session and weight sync
+├── hydration/                       # AlarmManager water reminders and quick-add receiver
 ├── timer/WorkoutTimerManager.kt     # Elapsed-realtime countdowns, beep, vibration, alerts
 ├── widget/AscendWorkoutWidget.kt    # Glance widget, live Room state & CompleteNextSetAction
 ├── tile/AscendQuickTileService.kt   # Quick Settings shortcuts through WorkoutShortcut
 └── ui/
     ├── theme/Theme.kt               # Minimal Material 3 dark palette + Dynamic Color
-    ├── components/                  # CommonComponents and WorkoutToolsSheets
+    ├── components/                  # CommonComponents, WorkoutToolsSheets, HydrationSheets
     ├── viewmodel/                   # WorkoutViewModel, RoutinesViewModel, ProgressAndLibraryViewModel
     └── screens/                     # PhysiqueSetup, Workout, Routines, AiRoutine, Exercises, Progress, Settings
 ```
 
-All features live in the existing `app` module. The workout sheets in `ui/components/WorkoutToolsSheets.kt` use `domain/util/PlateCalculator.kt`, `domain/util/WarmupGenerator.kt`, and the interval modes in `timer/WorkoutTimerManager.kt`. Analytics live in `domain/analytics/TrainingAnalytics.kt`; progression logic lives in `domain/overload/OverloadAdvisor.kt`; historical PR flags come from `domain/util/PrRecalculator.kt`. Android integration entry points are `health/HealthConnectSyncManager.kt`, `widget/AscendWorkoutWidget.kt`, and `tile/AscendQuickTileService.kt`.
+All features live in the existing `app` module. The workout sheets in `ui/components/WorkoutToolsSheets.kt` use `domain/util/PlateCalculator.kt`, `domain/util/WarmupGenerator.kt`, and the interval modes in `timer/WorkoutTimerManager.kt`. Analytics live in `domain/analytics/TrainingAnalytics.kt`; progression logic lives in `domain/overload/OverloadAdvisor.kt`; historical PR flags come from `domain/util/PrRecalculator.kt`; hydration math lives in `domain/util/WaterCalculator.kt`. Android integration entry points are `health/HealthConnectSyncManager.kt`, `hydration/WaterReminderManager.kt`, `widget/AscendWorkoutWidget.kt`, and `tile/AscendQuickTileService.kt`.
 
 ### Room Database Schema
 
-Room schema v3 retains all six tables. `MIGRATION_1_2` adds nullable `supersetGroup` to routine exercises and workout sets, adds `setType` with default `WORKING`, and marks existing warm-ups as `WARMUP`. `MIGRATION_2_3` adds exercise `cueNotes` (default `""`) and `trackingType` (default `WEIGHT_REPS`), backfills cardio and known timed movements, and adds nullable set `durationSeconds`/`distanceMeters` plus default-false `isRepPr`/`isVolumePr`. Exported schemas `1`, `2`, and `3` live under `app/schemas/`. AI routine JSON stays at version 1 and accepts an optional exercise-level `supersetGroup` from 1 through 6 and an optional `trackingType`.
+Room schema v4 contains all seven tables. `MIGRATION_1_2` adds nullable `supersetGroup` to routine exercises and workout sets, adds `setType` with default `WORKING`, and marks existing warm-ups as `WARMUP`. `MIGRATION_2_3` adds exercise `cueNotes` (default `""`) and `trackingType` (default `WEIGHT_REPS`), backfills cardio and known timed movements, and adds nullable set `durationSeconds`/`distanceMeters` plus default-false `isRepPr`/`isVolumePr`. `MIGRATION_3_4` creates `water_intake_logs`, indexed on `recordedAt`. Exported schemas `1`, `2`, `3`, and `4` live under `app/schemas/`. JSON backups stay at schema version 1 and include water entries. AI routine JSON stays at version 1 and accepts an optional exercise-level `supersetGroup` from 1 through 6 and an optional `trackingType`.
 
 - `exercises` — Built-in & custom movements (`muscleGroup`, `equipment`, `instructions`, `cueNotes`, `trackingType`, `defaultRestSeconds`)
 - `routine_templates` & `routine_exercises` — Ordered routine templates with target sets, rep ranges, rest durations, and superset groups
 - `workout_sessions` & `workout_sets` — Active/completed sessions and sets with canonical `weightKg`, `reps`, `rpe`, `durationSeconds`, metric `distanceMeters`, `isWarmup`/`setType`, completion time, and `isPr`/`isRepPr`/`isVolumePr`
 - `body_metrics` — Timestamped bodyweight, body fat %, and circumference entries (`waistCm`, `chestCm`, `armCm`, `thighCm`)
+- `water_intake_logs` — Timestamped water entries with canonical `amountMl`, indexed by `recordedAt`
 
 ---
 
@@ -200,13 +213,13 @@ Use `./build-apk.sh` (auto-discovers JDK `17`–`25` and the Android SDK, uses l
 The script signs local release APKs with this machine's debug key so they can update a debug installation signed on the same machine. GitHub release APKs use the project’s release signing key so Android can install updates over earlier published versions.
 
 ### Unit Tests and Lint
-Unit tests live under `app/src/test/java/com/ascend/workout/` (`WorkoutMathTest`, `RoutineSorterTest`, `PinHasherTest`, `AiRoutineCodecTest`, `OverloadAdvisorTest`, `PlateCalculatorAndWarmupTest`, `DataExportCodecTest`, `PrRecalculatorTest`, and `TrainingAnalyticsTest`), and instrumented Room migration tests for `v1 → v2` and `v2 → v3` live under `app/src/androidTest/java/com/ascend/workout/AscendMigrationTest.kt`:
+Unit tests live under `app/src/test/java/com/ascend/workout/` (`WorkoutMathTest`, `WaterCalculatorTest`, `RoutineSorterTest`, `PinHasherTest`, `AiRoutineCodecTest`, `OverloadAdvisorTest`, `PlateCalculatorAndWarmupTest`, `DataExportCodecTest`, `PrRecalculatorTest`, and `TrainingAnalyticsTest`), and instrumented Room migration tests for `v1 → v2`, `v2 → v3`, and `v3 → v4` live under `app/src/androidTest/java/com/ascend/workout/AscendMigrationTest.kt`:
 
 ```bash
 ./gradlew testDebugUnitTest lintDebug
 ```
 
-For 1.3.1, all 42 JVM tests passed. Android lint reported 0 errors and 1 warning about a newer Compose BOM. Instrumented migration tests were not rerun for this release.
+For 1.4.0, all 46 JVM tests passed. Android lint reported 0 errors and 1 warning about a newer Compose BOM. Instrumented migration tests were not rerun for this release.
 
 ---
 

@@ -6,6 +6,7 @@ import com.ascend.workout.data.preferences.UserPreferences
 import com.ascend.workout.data.repository.AscendRepository
 import com.ascend.workout.data.security.AppLockManager
 import com.ascend.workout.health.HealthConnectSyncManager
+import com.ascend.workout.hydration.WaterReminderManager
 import com.ascend.workout.timer.WorkoutTimerManager
 
 class AppContainer(context: Context) {
@@ -17,5 +18,8 @@ class AppContainer(context: Context) {
     val appLockManager: AppLockManager by lazy { AppLockManager(preferences) }
     val healthSyncManager: HealthConnectSyncManager by lazy {
         HealthConnectSyncManager(appContext, preferences, repository)
+    }
+    val waterReminderManager: WaterReminderManager by lazy {
+        WaterReminderManager(appContext, preferences)
     }
 }

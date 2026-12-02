@@ -10,6 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Direct smartwatch sync.
 
+## [1.4.0] - 2026-12-02
+
+### Added
+
+- Track daily water intake from Progress → Body Log. Use preset cups or enter a custom drink in milliliters or US fluid ounces.
+- Set a daily goal with the expanded hydration calculator and schedule optional reminders during your preferred hours.
+- Include water entries in JSON backups. Room migration 3 → 4 adds the local water log when upgrading an existing installation.
+
 ## [1.3.1] - 2026-12-01
 
 ### Changed
@@ -136,7 +144,8 @@ Initial release (`versionCode = 1`). First public snapshot of the offline-first 
 ### Fixed
 - Nothing (initial release).
 
-[Unreleased]: https://github.com/rushabhp-droid/Ascend/compare/v1.3.1...HEAD
+[Unreleased]: https://github.com/rushabhp-droid/Ascend/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.4.0
 [1.3.1]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.3.1
 [1.3.0]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.3.0
 [1.2.0]: https://github.com/rushabhp-droid/Ascend/releases/tag/v1.2.0

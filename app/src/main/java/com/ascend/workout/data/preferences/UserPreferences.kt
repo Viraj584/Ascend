@@ -27,7 +27,12 @@ data class AppSettings(
     val healthConnectAutoSync: Boolean = false,
     val lastHealthSyncAtMillis: Long = 0L,
     val deloadModeEnabled: Boolean = false,
-    val mesocycleBlockStartMillis: Long = 0L
+    val mesocycleBlockStartMillis: Long = 0L,
+    val waterDailyGoalMl: Int = 2750,
+    val waterReminderEnabled: Boolean = false,
+    val waterReminderIntervalMinutes: Int = 120,
+    val waterReminderStartHour: Int = 8,
+    val waterReminderEndHour: Int = 22
 )
 
 data class PhysiqueProfile(
@@ -106,7 +111,12 @@ class UserPreferences(context: Context) {
             healthConnectAutoSync = healthAutoSync,
             lastHealthSyncAtMillis = lastHealthSync,
             deloadModeEnabled = deloadMode,
-            mesocycleBlockStartMillis = blockStart
+            mesocycleBlockStartMillis = blockStart,
+            waterDailyGoalMl = prefs.getInt(KEY_WATER_GOAL_ML, 2750).coerceIn(1000, 8000),
+            waterReminderEnabled = prefs.getBoolean(KEY_WATER_REMINDER_ENABLED, false),
+            waterReminderIntervalMinutes = prefs.getInt(KEY_WATER_REMINDER_INTERVAL_MIN, 120).coerceIn(30, 360),
+            waterReminderStartHour = prefs.getInt(KEY_WATER_REMINDER_START_HOUR, 8).coerceIn(0, 22),
+            waterReminderEndHour = prefs.getInt(KEY_WATER_REMINDER_END_HOUR, 22).coerceIn(1, 23)
         )
     }
 
@@ -211,6 +221,37 @@ class UserPreferences(context: Context) {
             it.copy(
                 mesocycleBlockStartMillis = startMillis,
                 deloadModeEnabled = false
+            )
+        }
+    }
+
+    fun setWaterDailyGoalMl(goalMl: Int) {
+        val clamped = goalMl.coerceIn(1000, 8000)
+        prefs.edit { putInt(KEY_WATER_GOAL_ML, clamped) }
+        _settings.update { it.copy(waterDailyGoalMl = clamped) }
+    }
+
+    fun setWaterReminderConfig(
+        enabled: Boolean,
+        intervalMinutes: Int = _settings.value.waterReminderIntervalMinutes,
+        startHour: Int = _settings.value.waterReminderStartHour,
+        endHour: Int = _settings.value.waterReminderEndHour
+    ) {
+        val safeStart = startHour.coerceIn(0, 22)
+        val safeEnd = endHour.coerceIn(safeStart + 1, 23)
+        val safeInterval = intervalMinutes.coerceIn(30, 360)
+        prefs.edit {
+            putBoolean(KEY_WATER_REMINDER_ENABLED, enabled)
+            putInt(KEY_WATER_REMINDER_INTERVAL_MIN, safeInterval)
+            putInt(KEY_WATER_REMINDER_START_HOUR, safeStart)
+            putInt(KEY_WATER_REMINDER_END_HOUR, safeEnd)
+        }
+        _settings.update {
+            it.copy(
+                waterReminderEnabled = enabled,
+                waterReminderIntervalMinutes = safeInterval,
+                waterReminderStartHour = safeStart,
+                waterReminderEndHour = safeEnd
             )
         }
     }
@@ -381,5 +422,10 @@ class UserPreferences(context: Context) {
         private const val KEY_LAST_HEALTH_SYNC = "last_health_sync_at"
         private const val KEY_DELOAD_MODE = "mesocycle_deload_mode"
         private const val KEY_MESOCYCLE_START = "mesocycle_block_start_ms"
+        private const val KEY_WATER_GOAL_ML = "water_daily_goal_ml"
+        private const val KEY_WATER_REMINDER_ENABLED = "water_reminder_enabled"
+        private const val KEY_WATER_REMINDER_INTERVAL_MIN = "water_reminder_interval_min"
+        private const val KEY_WATER_REMINDER_START_HOUR = "water_reminder_start_hour"
+        private const val KEY_WATER_REMINDER_END_HOUR = "water_reminder_end_hour"
     }
 }

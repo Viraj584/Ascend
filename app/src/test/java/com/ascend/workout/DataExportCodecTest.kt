@@ -6,6 +6,7 @@ import com.ascend.workout.data.local.entity.RoutineExerciseEntity
 import com.ascend.workout.data.local.entity.RoutineTemplateEntity
 import com.ascend.workout.data.local.entity.RoutineWithExercises
 import com.ascend.workout.data.local.entity.RoutineExerciseWithDetails
+import com.ascend.workout.data.local.entity.WaterIntakeEntity
 import com.ascend.workout.data.local.entity.WorkoutSessionEntity
 import com.ascend.workout.data.local.entity.WorkoutSessionWithSets
 import com.ascend.workout.data.local.entity.WorkoutSetEntity
@@ -96,13 +97,19 @@ class DataExportCodecTest {
             bodyFatPercent = 14.0f,
             notes = "Morning"
         )
+        val water = WaterIntakeEntity(
+            id = 9L,
+            recordedAt = 1_700_001_000_000L,
+            amountMl = 500
+        )
 
         val raw = DataExportCodec.encodeSnapshot(
             appVersion = "1.1.0",
             exercises = listOf(bench),
             routines = listOf(routine),
             sessions = listOf(session),
-            bodyMetrics = listOf(metric)
+            bodyMetrics = listOf(metric),
+            waterLogs = listOf(water)
         )
 
         val decoded = DataExportCodec.decodeAndValidate(raw)
@@ -120,6 +127,8 @@ class DataExportCodecTest {
         assertEquals(45, snap.workoutSessions.first().sets.first().durationSeconds)
         assertEquals("Pin height 4", snap.exercises.first().cueNotes)
         assertEquals(80.5, snap.bodyMetrics.first().weightKg!!, 0.01)
+        assertEquals(1, snap.waterLogs.size)
+        assertEquals(500, snap.waterLogs.first().amountMl)
     }
 
     @Test

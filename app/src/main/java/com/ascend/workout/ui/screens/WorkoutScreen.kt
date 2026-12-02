@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -92,7 +93,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.ascend.workout.data.local.entity.ExerciseEntity
 import com.ascend.workout.data.local.entity.RoutineWithExercises
 import com.ascend.workout.data.local.entity.WorkoutSessionWithSets
@@ -136,7 +140,8 @@ private data class PlateCalculatorLaunch(
 fun WorkoutScreen(
     viewModel: WorkoutViewModel,
     onOpenAiWizard: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenWaterCalculator: () -> Unit = {}
 ) {
     val activeSession by viewModel.activeSession.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -347,6 +352,7 @@ fun WorkoutScreen(
             onStartRoutine = viewModel::startFromRoutine,
             onOpenAiWizard = onOpenAiWizard,
             onOpenSettings = onOpenSettings,
+            onOpenWaterCalculator = onOpenWaterCalculator,
             onOpenPlateCalculator = {
                 plateCalculatorLaunch = PlateCalculatorLaunch(
                     exerciseId = null,
@@ -421,6 +427,7 @@ private fun IdleWorkoutDashboard(
     onStartRoutine: (Long) -> Unit,
     onOpenAiWizard: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenWaterCalculator: () -> Unit,
     onOpenPlateCalculator: () -> Unit
 ) {
     val trainedMuscles = remember(readiness) {
@@ -450,6 +457,13 @@ private fun IdleWorkoutDashboard(
                         text = "Ready to Train",
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+                IconButton(onClick = onOpenWaterCalculator) {
+                    Icon(
+                        imageVector = Icons.Rounded.WaterDrop,
+                        contentDescription = "Water Intake Calculator & Reminder",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 IconButton(onClick = onOpenPlateCalculator) {
@@ -692,13 +706,16 @@ private fun SessionElapsedClock(startedAtMillis: Long) {
         mutableLongStateOf(((System.currentTimeMillis() - startedAtMillis) / 1000L).coerceAtLeast(0L))
     }
 
-    LaunchedEffect(startedAtMillis) {
-        while (true) {
-            val now = System.currentTimeMillis()
-            val diffMs = (now - startedAtMillis).coerceAtLeast(0L)
-            elapsedSeconds = diffMs / 1000L
-            val untilNextSecondMs = (1000L - (diffMs % 1000L)).coerceIn(100L, 1000L)
-            delay(untilNextSecondMs)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(startedAtMillis, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val now = System.currentTimeMillis()
+                val diffMs = (now - startedAtMillis).coerceAtLeast(0L)
+                elapsedSeconds = diffMs / 1000L
+                val untilNextSecondMs = (1000L - (diffMs % 1000L)).coerceIn(100L, 1000L)
+                delay(untilNextSecondMs)
+            }
         }
     }
 

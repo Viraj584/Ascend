@@ -33,6 +33,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -57,6 +58,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.ascend.workout.di.AppContainer
 import com.ascend.workout.tile.AscendQuickTileService
+import com.ascend.workout.ui.components.WaterCalculatorAndReminderSheetContent
 import com.ascend.workout.ui.screens.AiRoutineScreen
 import com.ascend.workout.ui.screens.AppLockScreen
 import com.ascend.workout.ui.screens.ExercisesScreen
@@ -267,6 +269,7 @@ private fun AscendRootApp(
     }
 
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showWaterCalculator by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(launchCommand?.id, hasCompletedOnboarding) {
         val cmd = launchCommand ?: return@LaunchedEffect
@@ -315,7 +318,41 @@ private fun AscendRootApp(
                 onEditPhysiqueProfile = {
                     showSettings = false
                     navController.navigate(ROUTE_PROFILE_EDIT)
+                },
+                onOpenWaterCalculator = {
+                    showSettings = false
+                    showWaterCalculator = true
                 }
+            )
+        }
+    }
+
+    if (showWaterCalculator) {
+        val waterSettings by progressVm.settings.collectAsStateWithLifecycle()
+        val waterTotalMl by progressVm.todayWaterTotalMl.collectAsStateWithLifecycle()
+        val waterLogs by progressVm.todayWaterLogs.collectAsStateWithLifecycle()
+        val bodyStats by progressVm.bodyStatsSummary.collectAsStateWithLifecycle()
+        val profile by progressVm.profile.collectAsStateWithLifecycle()
+        LaunchedEffect(Unit) {
+            progressVm.refreshTodayWaterDate()
+        }
+        val waterSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showWaterCalculator = false },
+            sheetState = waterSheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
+        ) {
+            WaterCalculatorAndReminderSheetContent(
+                todayTotalMl = waterTotalMl,
+                todayLogs = waterLogs,
+                settings = waterSettings,
+                currentBodyWeightKg = bodyStats.currentWeightKg,
+                weeklyFrequency = profile.daysPerWeek,
+                nextReminderLabel = progressVm.getNextWaterReminderLabel(),
+                onApplyGoalMl = progressVm::setWaterDailyGoalMl,
+                onUpdateReminder = progressVm::setWaterReminderConfig,
+                onLogWaterMl = progressVm::logWater,
+                onDeleteWaterLog = progressVm::deleteWaterLog
             )
         }
     }
@@ -383,7 +420,8 @@ private fun AscendRootApp(
                 WorkoutScreen(
                     viewModel = workoutVm,
                     onOpenAiWizard = { navController.navigate(ROUTE_AI_WIZARD) },
-                    onOpenSettings = { showSettings = true }
+                    onOpenSettings = { showSettings = true },
+                    onOpenWaterCalculator = { showWaterCalculator = true }
                 )
             }
             composable(TopTab.Routines.route) {
@@ -409,7 +447,8 @@ private fun AscendRootApp(
                 ProgressScreen(
                     viewModel = progressVm,
                     onOpenSettings = { showSettings = true },
-                    onEditPhysiqueProfile = { navController.navigate(ROUTE_PROFILE_EDIT) }
+                    onEditPhysiqueProfile = { navController.navigate(ROUTE_PROFILE_EDIT) },
+                    onOpenWaterCalculator = { showWaterCalculator = true }
                 )
             }
             composable(ROUTE_AI_WIZARD) {
